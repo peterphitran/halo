@@ -29,17 +29,27 @@ from typing import Final, Literal, Protocol, TypeVar, cast
 from pydantic import Field
 
 from vlam_security.corpus import (
+    CONFIG_SFT,
+    CONFIG_SMPO_R1,
+    CORPUS_REPO,
     PUBLIC_EVAL_REPO,
     FrozenSuite,
     MineConfig,
     RoundManifest,
+    build_counterfactual_smpo_corpus,
+    build_sft_corpus,
     freeze_eval_suite,
+    load_replay_rows,
     mine_and_build_smpo_corpus,
+    push_corpus_config,
     push_suite,
 )
 from vlam_security.domain import Frozen
 from vlam_security.evaluate import EvalSpec, PublicSuite, evaluate_model, materialize_hub_suite
+from vlam_security.infer import ProcessorTokenCounter
 from vlam_security.pipeline import (
+    BASE_MODEL,
+    BASE_MODEL_REVISION,
     DEFAULT_RUN_ID,
     RUN_ID_PATTERN,
     HfHub,
@@ -183,6 +193,41 @@ def freeze_eval_on_modal(pool_revision: str, run_id: str = "public", push: bool 
     return out
 
 
+@app.function(**_CPU)
+def build_corpus_on_modal(
+    pool_revision: str, suite_run_id: str = "public", run_id: str = "corpus-v1", replay_train: int = 600,
+    replay_validation: int = 60, push: bool = True,
+) -> dict[str, object]:
+    """Build audited SFT + counterfactual SMPO seed configs inside the Linux Halo image against the frozen public suite."""
+    _prepare_dirs()
+    frames, bank = FramePool.open(_download_pool(pool_revision)), PhraseBank.default()
+    suite = FrozenSuite.open(Path(MOUNT) / "suites" / suite_run_id)
+    counter = ProcessorTokenCounter(BASE_MODEL, revision=BASE_MODEL_REVISION)
+    train_set = training_items(frames, bank, 0)
+    val_set = validation_items(frames, bank, 0)
+    out_dir = Path(MOUNT) / "corpora" / run_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sft = build_sft_corpus(
+        train_set, val_set, load_replay_rows(replay_train, replay_validation),
+        pool=frames, bank=bank, suite=suite, counter=counter, out_dir=out_dir,
+    )
+    smpo = build_counterfactual_smpo_corpus(
+        train_set, val_set, pool=frames, bank=bank, suite=suite, counter=counter, out_dir=out_dir,
+    )
+    _commit()
+    result: dict[str, object] = {
+        "sft": {"n_train": sft.n_train, "n_val": sft.n_validation, "over_length": sft.n_over_length, "root": sft.manifest.root_id},
+        "smpo_r1": {"n_train": smpo.n_train, "n_val": smpo.n_validation, "over_length": smpo.n_over_length, "root": smpo.manifest.root_id},
+    }
+    if push:
+        sft_commit = push_corpus_config(Path(sft.dataset_dir), CONFIG_SFT, sft.manifest, CORPUS_REPO, private=True)
+        smpo_commit = push_corpus_config(Path(smpo.dataset_dir), CONFIG_SMPO_R1, smpo.manifest, CORPUS_REPO, private=True)
+        result["sft_commit"] = sft_commit
+        result["smpo_commit"] = smpo_commit
+        result["repo"] = CORPUS_REPO
+    return result
+
+
 @app.function(**_SMOKE)
 def smoke_on_modal(data_revision: str, run_id: str = "smoke") -> dict[str, object]:
     """20 steps of SFT, merge, 20 steps of SMPO on the merged model, on one GPU, with the peak VRAM of the whole run logged.
@@ -240,6 +285,11 @@ def _say(value: object) -> None:
 @app.local_entrypoint()
 def freeze(pool_revision: str, run_id: str = "public", push: bool = False) -> None:
     _say(cast(_Remote, freeze_eval_on_modal).remote(pool_revision, run_id, push))
+
+
+@app.local_entrypoint()
+def build_corpus(pool_revision: str, suite_run_id: str = "public", run_id: str = "corpus-v1", push: bool = True) -> None:
+    _say(cast(_Remote, build_corpus_on_modal).remote(pool_revision, suite_run_id, run_id, 600, 60, push))
 
 
 @app.local_entrypoint()

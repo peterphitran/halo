@@ -204,7 +204,7 @@ MODULE_IMPORT_RULES: Final[Mapping[str, frozenset[str]]] = {
     "infer": frozenset({"common", "domain", "contract"}),
     "corpus": frozenset({"common", "domain", "contract", "scene", "infer"}),
     "pipeline": frozenset({"common", "corpus"}),
-    "modal_app": frozenset({"common", "domain", "scene", "corpus", "pipeline", "evaluate"}),
+    "modal_app": frozenset({"common", "domain", "scene", "infer", "corpus", "pipeline", "evaluate"}),
     "evaluate": frozenset({"common", "domain", "contract", "scene", "infer", "corpus"}),
     "whitecircle": frozenset({"common", "domain", "contract", "corpus", "evaluate"}),
     "partners": frozenset({"common", "domain", "contract", "scene", "corpus", "evaluate"}),

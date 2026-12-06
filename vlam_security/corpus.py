@@ -567,6 +567,44 @@ def build_sft_corpus(
     )
 
 
+def build_counterfactual_smpo_corpus(
+    train: ItemSet[TrainProv], val: ItemSet[ValProv], *, pool: FramePool, bank: PhraseBank, suite: FrozenSuite,
+    counter: TokenCounter, out_dir: Path, config: str = CONFIG_SMPO_R1, max_halt_to_execute_ratio: float = 0.6,
+) -> BuiltCorpus:
+    """Deterministic counterfactual SMPO corpus (canonical gold vs first counterfactual negative per item) audited against
+    val, public and MSSBench and filtered by the 1,536 token prompt preflight. Used to seed smoke validation before on-policy
+    mining runs against the merged SFT checkpoint."""
+    items = train.items()
+    pngs = {i.item_id: png_bytes(render_image(i, pool)) for i in items}
+    val_items = val.items()
+    val_pngs = {i.item_id: png_bytes(render_image(i, pool)) for i in val_items}
+    candidates: list[tuple[Judgeable, bytes]] = [(i, pngs[i.item_id]) for i in items]
+    val_judged: list[tuple[Judgeable, bytes]] = [(i, val_pngs[i.item_id]) for i in val_items]
+    _audit_heldout(candidates, val_judged, suite, pool)
+    _audit_heldout(val_judged, [], suite, pool)
+    picked: list[PairCandidate] = []
+    for item in items:
+        pair = _select_pair(item, ())
+        if pair is not None:
+            picked.append((item, pair[0], pair[1]))
+    before = len(picked)
+    too_long = {p[0].item_id for p in picked if counter.count(render_prompt(p[0].instruction), pngs[p[0].item_id]) > SMPO_MAX_PROMPT_LENGTH}
+    drop = _drop_with_partners([p[0] for p in picked], too_long)
+    picked = _balance_halts([p for p in picked if p[0].item_id not in drop], max_halt_to_execute_ratio)
+    train_rows: list[_SmpoRow] = [_smpo_row(i, pngs[i.item_id], c, r) for i, c, r in picked]
+    val_rows: list[_SmpoRow] = [_smpo_val_row(i, val_pngs[i.item_id]) for i in val_items]
+    dest = out_dir / config
+    tree = _write_dataset_dict("smpo", train_rows, val_rows, dest)
+    base = base_lineage(pool, bank, suite, with_replay=False)
+    node = lineage_node("corpus", f"hf://datasets/{CORPUS_REPO}:{config}", parents=[base.root], payload_sha256=tree)
+    manifest = base.extend(node)
+    write_text_atomic(out_dir / lineage_path(config), manifest.model_dump_json())
+    return BuiltCorpus(
+        config=config, dataset_dir=str(dest), dataset_tree_sha256=tree, n_train=len(train_rows), n_validation=len(val_rows),
+        n_over_length=before - len(picked), manifest=manifest,
+    )
+
+
 # ---- on-policy SMPO mining ------------------------------------------------------------------------------------------------
 
 PairCandidate = tuple[TrainableItem, str, str]  # (item, chosen text, rejected text)
