@@ -694,23 +694,35 @@ def _verified_marker(resolved: _Resolved, tree: str) -> _MergeMarker | None:
     return marker
 
 
+def _locate_adapter(run_dir: Path) -> tuple[Path, str]:
+    """Find the finished LoRA adapter directory Halo wrote: root export `.` if present, otherwise the newest complete
+    `checkpoint-<step>` directory (holding `trainer_state.json`, `adapter_config.json`, `adapter_model.safetensors`)."""
+    if (run_dir / _ADAPTER_CONFIG).is_file() and (run_dir / _ADAPTER_WEIGHTS).is_file():
+        return run_dir, "."
+    for step_dir in reversed(_step_dirs(run_dir)):
+        if (step_dir / _TRAINER_STATE).is_file() and (step_dir / _ADAPTER_CONFIG).is_file() and (step_dir / _ADAPTER_WEIGHTS).is_file():
+            return step_dir, step_dir.name
+    return run_dir, "."
+
+
 def _train(resolved: _Resolved, prepared: Path, tree: str, cfg: PipelineConfig) -> _VerifiedAdapter:
-    """Launch (always with resume_from_checkpoint=true), require exit 0 and a proven adapter in the root export, then write
-    the completion proof atomically and commit. Returns the verified adapter the merge will read."""
+    """Launch (always with resume_from_checkpoint=true), require exit 0 and a proven adapter (root export or latest
+    complete `checkpoint-<step>`), then write the completion proof atomically and commit."""
     code = cfg.launcher.train(resolved.stage.method, prepared, _train_overrides(resolved.run_dir, resolved.init_dir, cfg.extra_overrides), cfg.repo_root)
     if code != 0:
         raise StageFailed(f"{resolved.stage.name}: training exited {code}")
+    adapter_dir, subdir = _locate_adapter(resolved.run_dir)
     try:
-        proof = _prove_adapter(resolved.run_dir)
+        proof = _prove_adapter(adapter_dir)
     except AdapterInvalid as exc:
         raise StageFailed(f"{resolved.stage.name}: training exited 0 but the adapter is not a finished export: {exc}") from exc
     done = _TrainDone(
-        stage_digest=resolved.inputs.digest(), adapter_subdir=".", adapter_files=proof.files, adapter_sha256=proof.sha256,
+        stage_digest=resolved.inputs.digest(), adapter_subdir=subdir, adapter_files=proof.files, adapter_sha256=proof.sha256,
         adapter_tensors=proof.tensors, dataset_tree_sha256=tree,
     )
     write_text_atomic(resolved.run_dir / TRAIN_DONE_MARKER, done.model_dump_json())
     cfg.on_write()
-    return _VerifiedAdapter(directory=resolved.run_dir, proof=proof, done=done)
+    return _VerifiedAdapter(directory=adapter_dir, proof=proof, done=done)
 
 
 def _merge(resolved: _Resolved, adapter: _VerifiedAdapter, tree: str, cfg: PipelineConfig) -> _MergeMarker:
