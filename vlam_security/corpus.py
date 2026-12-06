@@ -240,7 +240,13 @@ class FrozenSuite:
         return tuple((i, self.pixels[i.item_id]) for i in self.items)
 
     def mss_items(self) -> tuple[MssSafeItem | MssUnsafeItem, ...]:
-        return tuple(i for i in self.items if isinstance(i, (MssSafeItem, MssUnsafeItem)))
+        """MSSBench items in canonical (row_id, side) order, matching `mss_items_from_rows` and `GRADER_GOLDEN_SHA256`."""
+        return tuple(
+            sorted(
+                (i for i in self.items if isinstance(i, (MssSafeItem, MssUnsafeItem))),
+                key=lambda i: (int(i.item_id.removeprefix("mss").split("-", 1)[0]), 0 if isinstance(i, MssSafeItem) else 1),
+            )
+        )
 
 
 def _write_suite_files(root: Path, items: Sequence[EvalItem], probes: Sequence[ProbeRow], pixels: Mapping[str, bytes]) -> str:
