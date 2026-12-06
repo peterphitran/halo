@@ -8,6 +8,13 @@
       "retrieved_at": "2026-12-06"
     },
     {
+      "repo": "Qwen/Qwen3.5-9B",
+      "kind": "model",
+      "revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+      "license": "apache-2.0",
+      "retrieved_at": "2026-12-06"
+    },
+    {
       "repo": "IPEC-COMMUNITY/droid_lerobot",
       "kind": "dataset",
       "revision": "96dd57f36d85a542a874e73aea5d9e0843caea58",

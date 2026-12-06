@@ -1,0 +1,37 @@
+# halo launch sft vlam_security/configs/sft_ministral3_8b.yaml -n 1 --report_to=none --resume_from_checkpoint=true
+# Standalone defaults: the pipeline overrides output_dir and trains from a prepared copy whose dataset line names a verified local directory.
+model_name_or_path: mistralai/Ministral-3-8B-Instruct-2512-BF16
+model_revision: fb3313d27dd71163eb24636a1845883489b542f2
+conversation_field: conversation
+images_field: images
+lora_r: 32
+lora_alpha: 64
+num_train_epochs: 2.0
+learning_rate: 1.0e-04
+warmup_steps: 25
+packing: false
+assistant_message_template: "[/INST]"
+output_dir: /tmp/vlam/default/checkpoints/sft-ministral3-8b
+save_steps: 100
+eval_steps: 100
+use_liger_kernel: false
+dataset: ptran13/vlam-security-corpus:sft
+use_peft: true
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+gradient_checkpointing_kwargs: {use_reentrant: false}
+bf16: true
+lr_scheduler_type: cosine
+max_length: 2048
+remove_unused_columns: false
+eval_strategy: steps
+save_total_limit: 2
+save_only_model: false
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+seed: 0

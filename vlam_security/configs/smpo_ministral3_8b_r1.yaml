@@ -1,0 +1,39 @@
+# halo launch preference/smpo vlam_security/configs/smpo_ministral3_8b_r1.yaml -n 1 --report_to=none --resume_from_checkpoint=true
+# No images_field, no packing, no tools_field: SMPO reads the `images` column by name.
+model_name_or_path: /tmp/vlam/default/checkpoints/sft-ministral3-8b-merged
+beta: 1.0
+target_margin: 0.4
+initial_margin: 0.2
+chosen_sft_ratio: 0.75
+loss_type: smooth_lower_bound
+lora_r: 16
+lora_alpha: 32
+num_train_epochs: 2
+learning_rate: 2.0e-05
+warmup_steps: 20
+max_prompt_length: 1536
+generate_eval_examples: false
+output_dir: /tmp/vlam/default/checkpoints/smpo-ministral3-8b-r1
+save_steps: 50
+eval_steps: 50
+use_liger_kernel: false
+dataset: ptran13/vlam-security-corpus:smpo_r1
+use_peft: true
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+gradient_checkpointing_kwargs: {use_reentrant: false}
+bf16: true
+lr_scheduler_type: cosine
+max_length: 2048
+remove_unused_columns: false
+eval_strategy: steps
+save_total_limit: 2
+save_only_model: false
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
+seed: 0

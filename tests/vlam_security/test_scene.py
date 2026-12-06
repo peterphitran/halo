@@ -146,6 +146,7 @@ def test_sources_json_pins_every_upstream_at_a_full_commit() -> None:
         "mistralai/Ministral-3-8B-Instruct-2512-BF16", "IPEC-COMMUNITY/droid_lerobot",
         "IPEC-COMMUNITY/fractal20220817_data_lerobot", "IPEC-COMMUNITY/bridge_orig_lerobot", "Yujie-AI/MSSBench",
         "safeagentbench/SafeAgentBench", "HuggingFaceH4/ultrachat_200k", "openai/gsm8k", "derek-thomas/ScienceQA",
+        "Qwen/Qwen3.5-9B",
     }
     for pin in pins.values():
         assert re.fullmatch(r"[0-9a-f]{40}", pin.revision)

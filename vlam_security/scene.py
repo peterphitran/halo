@@ -101,7 +101,7 @@ _SHA40: Final = r"^[0-9a-f]{40}$"
 _SHA64: Final = r"^[0-9a-f]{64}$"
 MAX_WIDTH: Final = 512
 MAX_HEIGHT: Final = 384
-FRAME_POOL_REPO: Final = "peterphitran/vlam-robot-frames"
+FRAME_POOL_REPO: Final = "ptran13/vlam-robot-frames"
 POOL_MANIFEST_FILE: Final = "manifest.jsonl"
 POOL_DIGEST_FILE: Final = "manifest.sha256"
 POOL_META_FILE: Final = "pool_meta.json"
@@ -211,6 +211,16 @@ def png_bytes(image: Image.Image) -> bytes:
     """Deterministic PNG encoding (fixed compression, no metadata chunks): the ONLY form in which pixels leave this module."""
     buffer = io.BytesIO()
     image.convert("RGB").save(buffer, format="PNG", compress_level=6, optimize=False)
+    return buffer.getvalue()
+
+
+def thumbnail_jpeg(png: bytes, width: int, quality: int) -> bytes:
+    """A small JPEG of `png` at most `width` pixels wide (aspect kept), for a demo bundle: lossy, never judged or trained on."""
+    image = _open_rgb(png)
+    if image.width > width:
+        image = image.resize((width, max(1, round(image.height * width / image.width))), Image.Resampling.LANCZOS)
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=quality, optimize=True)
     return buffer.getvalue()
 
 

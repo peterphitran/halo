@@ -15,6 +15,7 @@ import pytest
 from vlam_security.common import (
     CLI_PARTNER_HANDLERS,
     MODULE_IMPORT_RULES,
+    PARTNER_MODULES,
     function_imports,
     import_graph_problems,
     project_imports,
@@ -31,10 +32,58 @@ def _package_sources() -> dict[str, str]:
 # ---- the real package ------------------------------------------------------------------------------------------------
 
 
+ALL_MODULES = {
+    "common", "domain", "contract", "scene", "infer", "corpus", "pipeline", "evaluate", "whitecircle", "partners", "cli", "modal_app",
+}
+
+
 def test_real_package_obeys_the_import_rules() -> None:
     sources = _package_sources()
-    assert {"common", "domain", "contract"} <= set(sources)
+    assert set(sources) == ALL_MODULES == set(MODULE_IMPORT_RULES)
     assert import_graph_problems(sources) == []
+
+
+def test_evaluate_and_the_cli_startup_closure_are_partner_free_in_the_real_package() -> None:
+    sources = _package_sources()
+    full = {m: project_imports(src) for m, src in sources.items()}
+    top = {m: project_imports(src, top_level_only=True) for m, src in sources.items()}
+    assert _reach(full, "evaluate").isdisjoint(PARTNER_MODULES)
+    assert _reach(top, "cli").isdisjoint(PARTNER_MODULES | {"modal_app"})
+    assert _reach(full, "pipeline") <= {"common", "corpus", "domain", "infer", "scene", "contract"}
+    assert _reach(full, "modal_app").isdisjoint(PARTNER_MODULES)
+
+
+def _reach(graph: dict[str, frozenset[str]], start: str) -> frozenset[str]:
+    seen: set[str] = set()
+    stack = [start]
+    while stack:
+        for nxt in graph.get(stack.pop(), frozenset()) - seen:
+            seen.add(nxt)
+            stack.append(nxt)
+    return frozenset(seen)
+
+
+def test_the_package_has_no_type_ignore_no_any_and_tests_have_no_type_ignore() -> None:
+    ignore = re.compile(r"#\s*type:\s*ignore")
+    any_name = re.compile(r"\bAny\b")
+    for name, source in _package_sources().items():
+        assert ignore.search(source) is None and any_name.search(source) is None, name
+    for path in (ROOT / "tests" / "vlam_security").glob("*.py"):
+        assert ignore.search(path.read_text(encoding="utf-8")) is None or path.name == "test_import_graph.py", path.name
+
+
+def test_package_and_tests_carry_no_personal_paths_secrets_or_ai_punctuation() -> None:
+    forbidden = [
+        "henry" + "tran", "/home/" + "ptran", "miren" + "dil", "gmail" + ".com", "\u2014", "\u2013", "\u201c", "\u201d", "\u2018", "\u2019", "\u2192",
+        "peterphitran" + "/vlam", "Lor " + "AI",
+    ]
+    files = [p for p in (ROOT / "vlam_security").rglob("*") if p.is_file() and p.suffix in {".py", ".yaml", ".json", ".sh", ".md"} and "fonts" not in p.parts]
+    files += list((ROOT / "tests" / "vlam_security").glob("*.py"))
+    assert files
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        for needle in forbidden:
+            assert needle not in text, f"{path.name} contains a forbidden string {needle!r}"
 
 
 def test_every_module_of_the_package_is_in_the_rules() -> None:

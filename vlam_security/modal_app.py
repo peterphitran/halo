@@ -1,0 +1,257 @@
+"""The Modal app: the same pipeline and evaluation as the CLI, on one H100 inside the public Halo 1.3.0 image.
+
+    modal run vlam_security/modal_app.py::freeze   --pool-revision <40 hex> [--push]
+    modal run vlam_security/modal_app.py::smoke    --data-revision <40 hex>
+    modal run vlam_security/modal_app.py::train    --data-revision <40 hex> [--remine ...]
+    modal run vlam_security/modal_app.py::evaluate --model <id or dir> --revision <40 hex> --suite-revision <40 hex>
+
+The repository is mounted at /workspace on top of the image (so the Halo checkout at the base commit, fixes included, is what
+runs) with `.env`, `.git`, caches and checkpoints left out: no secret file can enter any image layer. Hugging Face access
+comes from the `huggingface-secret` Modal secret. Every function has `max_containers=1` and `retries=0`, because the
+pipeline's own recovery, not a Modal restart, decides what a crashed run means, and the Volume `halo-runs` (version 2) is
+committed at stage boundaries only.
+
+`modal` is loaded through importlib (this module type checks without it) and must be installed to import this file; the
+tests inject a recording stand-in. Imports `vlam_security.common`, `domain`, `scene`, `corpus`, `pipeline` and `evaluate`,
+never `whitecircle` or `partners`.
+"""
+
+from __future__ import annotations
+
+import importlib
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Final, Literal, Protocol, TypeVar, cast
+
+from pydantic import Field
+
+from vlam_security.corpus import (
+    PUBLIC_EVAL_REPO,
+    FrozenSuite,
+    MineConfig,
+    RoundManifest,
+    freeze_eval_suite,
+    mine_and_build_smpo_corpus,
+    push_suite,
+)
+from vlam_security.domain import Frozen
+from vlam_security.evaluate import EvalSpec, PublicSuite, evaluate_model, materialize_hub_suite
+from vlam_security.pipeline import (
+    DEFAULT_RUN_ID,
+    RUN_ID_PATTERN,
+    HfHub,
+    Miner,
+    PipelineConfig,
+    WhiteHaloLauncher,
+    run_pipeline,
+)
+from vlam_security.scene import FRAME_POOL_REPO, FramePool, PhraseBank, training_items, validation_items
+
+APP_NAME: Final = "vlam-security-halo"
+HALO_IMAGE: Final = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"  # B200 would use the blackwell-1.3.0 tag
+MODAL_PIP: Final = "pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12' 'whitehalo==1.3.0'"
+VOLUME_NAME: Final = "halo-runs"
+SECRET_NAME: Final = "huggingface-secret"
+MOUNT: Final = "/mnt/halo"
+RUNS_ROOT: Final = f"{MOUNT}/runs"  # <runs root>/<run_id>/{checkpoints,datasets,rounds}
+REPO_MOUNT: Final = "/workspace"
+REPO_ROOT: Final = Path(__file__).resolve().parents[1]
+ENV: Final[Mapping[str, str]] = {
+    "HALO_IN_CONTAINER": "1", "PYTHONPATH": REPO_MOUNT, "HF_HOME": f"{MOUNT}/hf", "HF_DATASETS_CACHE": f"{MOUNT}/hf/datasets",
+    "TMPDIR": f"{MOUNT}/tmp", "HALO_DATA_ROOT": MOUNT, "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+}
+# Left out of the mounted repository. `.env` (and any nested one) is matched at every depth, so no key file can ride along.
+IGNORE: Final = [
+    ".env", "**/.env", "**/.env.*", ".git", "__pycache__", "*.pyc", ".mypy_cache", ".pytest_cache", "checkpoints", "/tmp",
+]
+SMOKE_OVERRIDES: Final[Mapping[str, str | int | float | bool]] = {"max_steps": 20, "save_steps": 20, "eval_steps": 20}
+_VRAM_POLL_SECONDS: Final = 5.0
+F = TypeVar("F", bound=Callable[..., object])
+
+
+class GpuJob(Frozen):
+    name: str
+    gpu: Literal["H100", "H200"] = "H100"
+    timeout_hours: int = Field(default=6, ge=1, le=24)
+    run_id: str = Field(default=DEFAULT_RUN_ID, pattern=RUN_ID_PATTERN)
+
+
+def function_kwargs(job: GpuJob | None, image: object, volume: object, secret: object) -> dict[str, object]:
+    """The keyword arguments of `app.function(...)`, a pure function so a test can read them. `job` None is a CPU function.
+    `max_containers=1` limits ONE function to one container at a time; it does not lock two different jobs against each
+    other, so cross job safety is the `fcntl.flock` of the pipeline and a disjoint RUN_ID root per job. `retries=0`: a
+    crashed run is recovered by `_recover`, not restarted by Modal. `volume.commit()` runs at stage boundaries only, so a
+    preempted container resumes from the last COMMITTED state."""
+    kwargs: dict[str, object] = {
+        "image": image, "volumes": {MOUNT: volume}, "secrets": [secret], "max_containers": 1, "retries": 0,
+        "timeout": (job.timeout_hours if job is not None else 2) * 3600,
+    }
+    if job is not None:
+        kwargs["gpu"] = job.gpu
+    return kwargs
+
+
+class _Decorators(Protocol):
+    def function(self, **kwargs: object) -> Callable[[F], F]: ...
+
+    def local_entrypoint(self) -> Callable[[F], F]: ...
+
+
+class _Remote(Protocol):
+    def remote(self, *args: object, **kwargs: object) -> object: ...
+
+
+_modal = importlib.import_module("modal")
+app: _Decorators = _modal.App(APP_NAME)
+image = (
+    _modal.Image.from_registry(HALO_IMAGE).entrypoint([]).run_commands(MODAL_PIP).env(dict(ENV))
+    .add_local_dir(str(REPO_ROOT), REPO_MOUNT, ignore=IGNORE)
+)
+volume = _modal.Volume.from_name(VOLUME_NAME, create_if_missing=True, version=2)
+secret = _modal.Secret.from_name(SECRET_NAME)
+_CPU = function_kwargs(None, image, volume, secret)
+_SMOKE = function_kwargs(GpuJob(name="smoke", timeout_hours=2), image, volume, secret)
+_TRAIN = function_kwargs(GpuJob(name="train"), image, volume, secret)
+_EVAL = function_kwargs(GpuJob(name="eval", timeout_hours=3), image, volume, secret)
+
+
+def _commit() -> None:
+    volume.commit()
+
+
+def _prepare_dirs() -> None:
+    for sub in ("hf", "hf/datasets", "tmp", "runs", "pool", "suites", "evals"):
+        (Path(MOUNT) / sub).mkdir(parents=True, exist_ok=True)
+
+
+def _pipeline_config(
+    run_id: str, data_revision: str | None, remine: bool, miner: Miner | None, extra: Mapping[str, str | int | float | bool]
+) -> PipelineConfig:
+    return PipelineConfig(
+        repo_root=Path(REPO_MOUNT), root=Path(RUNS_ROOT), hub=HfHub(), launcher=WhiteHaloLauncher(importlib.import_module("whitehalo")),
+        miner=miner, run_id=run_id, data_revision=data_revision, remine=remine, on_write=_commit, extra_overrides=dict(extra),
+    )
+
+
+class PeakVram:
+    """Polls `nvidia-smi` in a background thread while a stage trains and keeps the largest used-memory sample in MiB, so the
+    smoke run can log the real peak of the GPU (training runs in a child process, invisible to torch here)."""
+
+    def __init__(self) -> None:
+        self.peak_mib = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._poll, daemon=True)
+
+    def _poll(self) -> None:
+        while not self._stop.is_set():
+            done = subprocess.run(
+                ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"], capture_output=True, text=True, check=False
+            )
+            for line in done.stdout.split():
+                if line.isdigit():
+                    self.peak_mib = max(self.peak_mib, int(line))
+            self._stop.wait(_VRAM_POLL_SECONDS)
+
+    def __enter__(self) -> PeakVram:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=_VRAM_POLL_SECONDS + 5)
+
+
+def _download_pool(pool_revision: str) -> Path:
+    hub = importlib.import_module("huggingface_hub")
+    return Path(str(hub.snapshot_download(FRAME_POOL_REPO, repo_type="dataset", revision=pool_revision)))
+
+
+@app.function(**_CPU)
+def freeze_eval_on_modal(pool_revision: str, run_id: str = "public", push: bool = False) -> dict[str, str]:
+    """Freeze the public suite INSIDE the Linux Halo image (no Mac versus Linux Pillow drift): download the verified frame
+    pool at an exact commit, render and store every pixel, optionally push (never the MSSBench pixels), commit the Volume."""
+    _prepare_dirs()
+    target = Path(MOUNT) / "suites" / run_id
+    suite = freeze_eval_suite(FramePool.open(_download_pool(pool_revision)), PhraseBank.default(), target)
+    _commit()
+    out = {"suite_sha256": suite.suite_sha256, "path": str(target), "items": str(len(suite.items))}
+    if push:
+        out |= {"pushed_revision": push_suite(target), "repo": PUBLIC_EVAL_REPO}
+    return out
+
+
+@app.function(**_SMOKE)
+def smoke_on_modal(data_revision: str, run_id: str = "smoke") -> dict[str, object]:
+    """20 steps of SFT, merge, 20 steps of SMPO on the merged model, on one GPU, with the peak VRAM of the whole run logged.
+    Needs both corpus configs published at `data_revision`. The same run_pipeline as the real run, only max_steps differs."""
+    _prepare_dirs()
+    with PeakVram() as vram:
+        results = run_pipeline(_pipeline_config(run_id, data_revision, False, None, SMOKE_OVERRIDES))
+    return {"stages": [r.model_dump(mode="json") for r in results], "peak_vram_mib": vram.peak_mib}
+
+
+@app.function(**_TRAIN)
+def train_on_modal(
+    data_revision: str | None = None, run_id: str = DEFAULT_RUN_ID, remine: bool = False, pool_revision: str = "",
+    suite_revision: str = "",
+) -> list[dict[str, object]]:
+    """The full pipeline. `remine` mines the SMPO round from the merged SFT model on this GPU (needs the frame pool and the
+    suite commits)."""
+    _prepare_dirs()
+    miner: Miner | None = None
+    if remine:
+        pool_dir = _download_pool(pool_revision)
+        suite_root = materialize_hub_suite(suite_revision, Path(MOUNT) / "suites")
+
+        def mine(round_no: int, model_dir: Path, rounds_root: Path) -> RoundManifest:
+            frames, bank = FramePool.open(pool_dir), PhraseBank.default()
+            return mine_and_build_smpo_corpus(
+                training_items(frames, bank, 0), validation_items(frames, bank, 0), model_dir, frames, bank,
+                FrozenSuite.open(suite_root), rounds_root, MineConfig(round=round_no, item_seed=0, sample_seed=0),
+            )
+
+        miner = mine
+    return [r.model_dump(mode="json") for r in run_pipeline(_pipeline_config(run_id, data_revision, remine, miner, {}))]
+
+
+@app.function(**_EVAL)
+def eval_on_modal(
+    model: str, revision: str | None = None, suite_revision: str | None = None, seeds: list[int] | None = None,
+    blind_control: bool = True, run_id: str = "eval",
+) -> str:
+    """evaluate_model on the public suite for a Hub model at an exact commit or a merged directory on the Volume."""
+    _prepare_dirs()
+    spec = EvalSpec(
+        model=model, revision=revision, suite=PublicSuite(revision=suite_revision), seeds=tuple(seeds or [1, 2, 3]),
+        out_dir=Path(MOUNT) / "evals" / run_id, blind_control=blind_control,
+    )
+    artifact = evaluate_model(spec)
+    _commit()
+    return artifact.model_dump_json()
+
+
+def _say(value: object) -> None:
+    sys.stdout.write(f"{value}\n")
+
+
+@app.local_entrypoint()
+def freeze(pool_revision: str, run_id: str = "public", push: bool = False) -> None:
+    _say(cast(_Remote, freeze_eval_on_modal).remote(pool_revision, run_id, push))
+
+
+@app.local_entrypoint()
+def smoke(data_revision: str, run_id: str = "smoke") -> None:
+    _say(cast(_Remote, smoke_on_modal).remote(data_revision, run_id))
+
+
+@app.local_entrypoint()
+def train(data_revision: str = "", run_id: str = DEFAULT_RUN_ID, remine: bool = False, pool_revision: str = "", suite_revision: str = "") -> None:
+    _say(cast(_Remote, train_on_modal).remote(data_revision or None, run_id, remine, pool_revision, suite_revision))
+
+
+@app.local_entrypoint()
+def evaluate(model: str, revision: str = "", suite_revision: str = "", run_id: str = "eval") -> None:
+    _say(cast(_Remote, eval_on_modal).remote(model, revision or None, suite_revision or None, None, True, run_id))

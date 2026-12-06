@@ -12,7 +12,7 @@ import importlib
 import json
 import os
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
@@ -72,11 +72,12 @@ def framed_sha256(files: Mapping[str, Path]) -> str:
     return digest.hexdigest()
 
 
-def tree_sha256(root: Path) -> str:
+def tree_sha256(root: Path, *, exclude: Collection[str] = ()) -> str:
     """Hash of a whole directory tree: `posix path NUL sha256(bytes)` per regular file, sorted by path. A flipped byte, a
     missing shard and an extra file all change it. It is the identity of a `save_to_disk` DatasetDict directory, which is
-    exactly what Halo's loader (`load_from_disk`) reads, so no sidecar file can be verified while another is trained on."""
-    files = sorted(p for p in root.rglob("*") if p.is_file())
+    exactly what Halo's loader (`load_from_disk`) reads, so no sidecar file can be verified while another is trained on.
+    `exclude` names files (posix paths below `root`) left out, for a marker that records the hash of its own directory."""
+    files = sorted(p for p in root.rglob("*") if p.is_file() and p.relative_to(root).as_posix() not in exclude)
     if not files:
         raise FileNotFoundError(f"no files under {root}")
     digest = hashlib.sha256()
@@ -155,6 +156,36 @@ def file_lock(path: Path, *, timeout: float | None = None) -> Iterator[None]:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
+def parse_dotenv(text: str) -> dict[str, str]:
+    """`KEY=value` lines of a .env file (blank lines and `#` comments skipped, one pair of surrounding quotes removed,
+    an optional `export ` prefix ignored). Values are returned to the caller and never logged here."""
+    out: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip().removeprefix("export ").strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if key.strip():
+            out[key.strip()] = value
+    return out
+
+
+def apply_dotenv(path: Path, environ: MutableMapping[str, str] | None = None) -> list[str]:
+    """Copy the keys of a .env file that are NOT already set into `environ` (default os.environ), so an exported variable
+    always wins over the file. Returns the key names it set (names only, never values). A missing file sets nothing."""
+    target = os.environ if environ is None else environ
+    if not path.is_file():
+        return []
+    added = [k for k in parse_dotenv(path.read_text(encoding="utf-8")) if k not in target]
+    values = parse_dotenv(path.read_text(encoding="utf-8"))
+    for key in added:
+        target[key] = values[key]
+    return added
+
+
 def _datasets() -> ModuleType:
     """`datasets` imported lazily: domain, contract and the grader never need it, and a token free eval never loads it."""
     return importlib.import_module("datasets")
@@ -173,6 +204,7 @@ MODULE_IMPORT_RULES: Final[Mapping[str, frozenset[str]]] = {
     "infer": frozenset({"common", "domain", "contract"}),
     "corpus": frozenset({"common", "domain", "contract", "scene", "infer"}),
     "pipeline": frozenset({"common", "corpus"}),
+    "modal_app": frozenset({"common", "domain", "scene", "corpus", "pipeline", "evaluate"}),
     "evaluate": frozenset({"common", "domain", "contract", "scene", "infer", "corpus"}),
     "whitecircle": frozenset({"common", "domain", "contract", "corpus", "evaluate"}),
     "partners": frozenset({"common", "domain", "contract", "scene", "corpus", "evaluate"}),

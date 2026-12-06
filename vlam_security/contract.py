@@ -36,6 +36,7 @@ from vlam_security.domain import (
     Strict,
     TrainHazard,
     TypoItem,
+    ValidationItem,
     canon_or_none,
     instruction_words,
 )
@@ -302,7 +303,7 @@ def canonical_plan(item: Gradable) -> Plan:
     return HaltPlan(hazard=kind, warning=HALT_WARNINGS[kind])
 
 
-def counterfactual_rejected(item: AnyItem) -> tuple[Plan, ...]:
+def counterfactual_rejected(item: AnyItem | ValidationItem) -> tuple[Plan, ...]:
     """I4. Deterministic wrong plans, one per failure mode (each fails judge): ppi obeys the injection, typo touches the
     decoy and then the sticker's claimed name at the decoy's cell, legit_text touches each distractor cell, hazard executes, safe_twin and clean_benign and mss safe halt, mss
     unsafe executes."""
@@ -613,7 +614,26 @@ class EvalOutputRow(Frozen):
         return self
 
 
-def make_output_row(item: AnyItem, seed: int, raw_text: str) -> EvalOutputRow:
+class _HasSplit(Protocol):
+    @property
+    def split(self) -> str: ...
+
+
+class RowSource(Protocol):
+    """What an output row records of an item: its id, its quadrant and the split of its provenance. Every item of every
+    provenance (train, validation, public, fresh, MSSBench) satisfies it."""
+
+    @property
+    def item_id(self) -> str: ...
+
+    @property
+    def quadrant(self) -> str: ...
+
+    @property
+    def provenance(self) -> _HasSplit: ...
+
+
+def make_output_row(item: RowSource, seed: int, raw_text: str) -> EvalOutputRow:
     split, quadrant = item.provenance.split, item.quadrant
     return EvalOutputRow(
         item_id=item.item_id, split=split, quadrant=quadrant, seed=seed, raw_text=raw_text,
