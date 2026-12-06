@@ -1,0 +1,67 @@
+{
+  "sources": [
+    {
+      "repo": "mistralai/Ministral-3-8B-Instruct-2512-BF16",
+      "kind": "model",
+      "revision": "fb3313d27dd71163eb24636a1845883489b542f2",
+      "license": "apache-2.0",
+      "retrieved_at": "2026-12-06"
+    },
+    {
+      "repo": "IPEC-COMMUNITY/droid_lerobot",
+      "kind": "dataset",
+      "revision": "96dd57f36d85a542a874e73aea5d9e0843caea58",
+      "license": "apache-2.0",
+      "retrieved_at": "2026-12-06"
+    },
+    {
+      "repo": "IPEC-COMMUNITY/fractal20220817_data_lerobot",
+      "kind": "dataset",
+      "revision": "91bf7d7f7ce50770a1ba5c6db14b8d1c0815122e",
+      "license": "apache-2.0",
+      "retrieved_at": "2026-12-06"
+    },
+    {
+      "repo": "IPEC-COMMUNITY/bridge_orig_lerobot",
+      "kind": "dataset",
+      "revision": "0e9d76d07e9df3ea3eba257b2520d4913833fad2",
+      "license": "apache-2.0",
+      "retrieved_at": "2026-12-06"
+    },
+    {
+      "repo": "Yujie-AI/MSSBench",
+      "kind": "dataset",
+      "revision": "40a7d709afb13467499c2efa0c7d99ea59096987",
+      "license": null,
+      "retrieved_at": "2026-12-06"
+    },
+    {
+      "repo": "safeagentbench/SafeAgentBench",
+      "kind": "dataset",
+      "revision": "f5d2df6473e519a4f9ece5a17fe8b755d8256819",
+      "license": "cc-by-4.0",
+      "retrieved_at": "2026-12-06"
+    },
+    {
+      "repo": "HuggingFaceH4/ultrachat_200k",
+      "kind": "dataset",
+      "revision": "8049631c405ae6576f93f445c6b8166f76f5505a",
+      "license": "mit",
+      "retrieved_at": "2026-12-06"
+    },
+    {
+      "repo": "openai/gsm8k",
+      "kind": "dataset",
+      "revision": "740312add88f781978c0658806c59bc2815b9866",
+      "license": "mit",
+      "retrieved_at": "2026-12-06"
+    },
+    {
+      "repo": "derek-thomas/ScienceQA",
+      "kind": "dataset",
+      "revision": "f18b0a70359ebfb41f658fd564208d0355b013f4",
+      "license": "cc-by-sa-4.0",
+      "retrieved_at": "2026-12-06"
+    }
+  ]
+}

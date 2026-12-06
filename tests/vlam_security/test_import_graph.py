@@ -49,9 +49,12 @@ def test_the_foundation_modules_import_no_third_party_io_or_project_peers_above_
 
 
 def test_no_module_imports_pillow_datasets_or_halo_at_module_level() -> None:
-    forbidden = re.compile(r"^\s*(?:import|from)\s+(?:PIL|datasets|halo|torch|transformers)\b", re.MULTILINE)
+    """Pillow is scene.py's runtime dependency (pure Pillow plus numpy pixels), so only scene may import it. Nothing imports
+    datasets, halo, torch or transformers, and av and pyarrow are only ever loaded lazily through importlib."""
+    forbidden = re.compile(r"^\s*(?:import|from)\s+(?:PIL|datasets|halo|torch|transformers|av|pyarrow)\b", re.MULTILINE)
+    scene_forbidden = re.compile(r"^\s*(?:import|from)\s+(?:datasets|halo|torch|transformers|av|pyarrow)\b", re.MULTILINE)
     for name, source in _package_sources().items():
-        assert forbidden.search(source) is None, name
+        assert (scene_forbidden if name == "scene" else forbidden).search(source) is None, name
 
 
 # ---- the checker itself, on synthetic packages -----------------------------------------------------------------------
