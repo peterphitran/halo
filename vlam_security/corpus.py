@@ -848,7 +848,9 @@ def load_replay_rows(n_train: int, n_validation: int) -> list[ReplayConversation
     return rows
 
 
-def push_corpus_config(dataset_dir: Path, config: str, manifest: CorpusManifest, repo: str = CORPUS_REPO) -> str:
+def push_corpus_config(
+    dataset_dir: Path, config: str, manifest: CorpusManifest, repo: str = CORPUS_REPO, *, private: bool = True
+) -> str:
     """Upload ONE config of the unified corpus repo and its lineage file; returns the commit that holds both. A real Hub
     write: only `cli push-hub` calls it. `DatasetDict.push_to_hub` stores the images as bytes inside parquet (lossless), the
     `lineage/<config>.json` file is uploaded after it so the returned commit has the dataset and its manifest."""
@@ -856,22 +858,24 @@ def push_corpus_config(dataset_dir: Path, config: str, manifest: CorpusManifest,
         raise ValueError(f"unknown corpus config {config!r}")
     ds = common._datasets()
     hub = importlib.import_module("huggingface_hub")
-    ds.load_from_disk(str(dataset_dir)).push_to_hub(repo, config_name=config)
-    info = hub.HfApi().upload_file(
+    api = hub.HfApi()
+    api.create_repo(repo, repo_type="dataset", private=private, exist_ok=True)
+    ds.load_from_disk(str(dataset_dir)).push_to_hub(repo, config_name=config, private=private)
+    info = api.upload_file(
         path_or_fileobj=manifest.model_dump_json().encode(), path_in_repo=lineage_path(config), repo_id=repo, repo_type="dataset",
         commit_message=f"lineage for {config}",
     )
     return str(info.oid)
 
 
-def push_suite(root: Path, repo: str = PUBLIC_EVAL_REPO) -> str:
+def push_suite(root: Path, repo: str = PUBLIC_EVAL_REPO, *, private: bool = True) -> str:
     """Upload a FrozenSuite directory EXCEPT `images/mss*.png`: MSSBench declares no license, so those files are rebuilt by
     ensure_mss_images and re-verified by FrozenSuite.open. Returns the commit. A real Hub write: only `cli freeze-eval
     --push` calls it, after FrozenSuite.open verified the directory."""
     FrozenSuite.open(root)
     hub = importlib.import_module("huggingface_hub")
     api = hub.HfApi()
-    api.create_repo(repo, repo_type="dataset", exist_ok=True)
+    api.create_repo(repo, repo_type="dataset", private=private, exist_ok=True)
     info = api.upload_folder(
         folder_path=str(root), repo_id=repo, repo_type="dataset", ignore_patterns=["images/mss*.png"], commit_message="frozen public suite"
     )

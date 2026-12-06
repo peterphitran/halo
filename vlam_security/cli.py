@@ -347,7 +347,7 @@ def cli_push_hub(
         hub = importlib.import_module("huggingface_hub")
         target = repo or TUNED_MODEL
         api = hub.HfApi()
-        api.create_repo(target, repo_type="model", exist_ok=True)
+        api.create_repo(target, repo_type="model", private=True, exist_ok=True)
         info = api.upload_folder(folder_path=str(directory), repo_id=target, repo_type="model", commit_message="merged SMPO model")
         typer.echo(f"pushed {target}@{info.oid}")
         return
