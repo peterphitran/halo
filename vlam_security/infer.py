@@ -106,6 +106,13 @@ def _open_rgb(png: bytes) -> object:
     return converted
 
 
+def _image_size(png: bytes) -> tuple[int, int]:
+    image_module = importlib.import_module("PIL.Image")
+    with image_module.open(io.BytesIO(png)) as image:
+        w, h = image.size
+        return int(w), int(h)
+
+
 class _Loaded:
     """A processor and a bf16 model on one GPU, built once."""
 
@@ -145,8 +152,11 @@ class VlmRunner:
 
     def generate(self, requests: Sequence[Request], *, seed: int, params: SamplingParams) -> list[str]:
         out: list[str] = [""] * len(requests)
-        for with_image in (True, False):
-            indices = [n for n, (_, png) in enumerate(requests) if bool(png) == with_image]
+        buckets: dict[tuple[int, int] | None, list[int]] = {}
+        for n, (_, png) in enumerate(requests):
+            key = _image_size(png) if png else None
+            buckets.setdefault(key, []).append(n)
+        for indices in buckets.values():
             for n, text in zip(indices, self._run(indices, requests, seed, params), strict=True):
                 out[n] = text
         return out
