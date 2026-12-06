@@ -41,6 +41,7 @@ from vlam_security.corpus import (
     mine_and_build_smpo_corpus,
     push_corpus_config,
     push_suite,
+    quarantine_train_items,
 )
 from vlam_security.domain import CorpusManifest
 from vlam_security.evaluate import (
@@ -204,22 +205,31 @@ def cli_build_sft(
 ) -> None:
     """Build the `sft` config: train and validation items, replay rows, the audits, one DatasetDict and its manifest."""
     frames, bank = FramePool.open(pool), PhraseBank.default()
+    loaded_suite = _open_suite(suite)
+    val_set = validation_items(frames, bank, item_seed)
+    train_set, quarantined = quarantine_train_items(training_items(frames, bank, item_seed), val_set, loaded_suite, frames)
     built = build_sft_corpus(
-        training_items(frames, bank, item_seed), validation_items(frames, bank, item_seed),
-        load_replay_rows(replay_train, replay_validation), pool=frames, bank=bank, suite=_open_suite(suite),
+        train_set, val_set,
+        load_replay_rows(replay_train, replay_validation), pool=frames, bank=bank, suite=loaded_suite,
         counter=ProcessorTokenCounter(model, revision=revision), out_dir=out,
     )
-    typer.echo(f"{built.config}: {built.n_train} train, {built.n_validation} validation, {built.n_over_length} over length, tree {built.dataset_tree_sha256}")
+    typer.echo(
+        f"{built.config}: {built.n_train} train, {built.n_validation} validation, {built.n_over_length} over length, "
+        f"{len(quarantined)} quarantined, tree {built.dataset_tree_sha256}"
+    )
 
 
 def _mine(
     pool: Path, suite: Path, model_dir: Path, rounds: Path, round_no: int, item_seed: int, sample_seed: int, n_items: int, k: int
 ) -> RoundManifest:
     frames, bank = FramePool.open(pool), PhraseBank.default()
+    loaded_suite = _open_suite(suite)
+    val_set = validation_items(frames, bank, item_seed)
+    train_set, _ = quarantine_train_items(training_items(frames, bank, item_seed), val_set, loaded_suite, frames)
     cfg = MineConfig(round=round_no, n_items=n_items, k=k, item_seed=item_seed, sample_seed=sample_seed)
     return mine_and_build_smpo_corpus(
-        training_items(frames, bank, item_seed), validation_items(frames, bank, item_seed), model_dir, frames, bank,
-        _open_suite(suite), rounds, cfg,
+        train_set, val_set, model_dir, frames, bank,
+        loaded_suite, rounds, cfg,
     )
 
 

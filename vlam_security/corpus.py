@@ -505,6 +505,26 @@ def _audit_heldout(
             raise ContaminationFound(f"train vs {name}: {audit.model_dump_json()}")
 
 
+def quarantine_train_items(
+    train: ItemSet[TrainProv], val: ItemSet[ValProv], suite: FrozenSuite, pool: FramePool
+) -> tuple[ItemSet[TrainProv], tuple[str, ...]]:
+    """Audit `train` against `val`, `public` and `mssbench` and quarantine offending items (plus pair partners) before
+    writing any corpus. Corpus writers still run `_audit_heldout` strictly and raise on any remaining overlap."""
+    candidates: list[tuple[Judgeable, bytes]] = [(i, png_bytes(render_image(i, pool))) for i in train.items()]
+    val_judged: list[tuple[Judgeable, bytes]] = [(i, png_bytes(render_image(i, pool))) for i in val.items()]
+    judged = suite.judged()
+    references: list[Sequence[tuple[Judgeable, bytes]]] = [
+        val_judged,
+        [(i, png) for i, png in judged if not _is_mss(i)],
+        [(i, png) for i, png in judged if _is_mss(i)],
+    ]
+    offenders: set[str] = set()
+    for reference in references:
+        audit = audit_contamination(reference, candidates, pool)
+        offenders.update(audit.offending_item_ids)
+    return train.excluding(offenders), tuple(sorted(offenders))
+
+
 def _pair_ids(items: Sequence[Judgeable]) -> dict[str, str | None]:
     """item_id to its pair_id (None for a single item), so a dropped half takes its partner with it."""
     return {i.item_id: (i.pair_id if isinstance(i, (HazardItem, SafeTwinItem, LegitTextItem)) else None) for i in items}

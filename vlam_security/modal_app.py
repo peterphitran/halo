@@ -43,6 +43,7 @@ from vlam_security.corpus import (
     mine_and_build_smpo_corpus,
     push_corpus_config,
     push_suite,
+    quarantine_train_items,
 )
 from vlam_security.domain import Frozen
 from vlam_security.evaluate import EvalSpec, PublicSuite, evaluate_model, materialize_hub_suite
@@ -203,8 +204,9 @@ def build_corpus_on_modal(
     frames, bank = FramePool.open(_download_pool(pool_revision)), PhraseBank.default()
     suite = FrozenSuite.open(Path(MOUNT) / "suites" / suite_run_id)
     counter = ProcessorTokenCounter(BASE_MODEL, revision=BASE_MODEL_REVISION)
-    train_set = training_items(frames, bank, 0)
+    train_raw = training_items(frames, bank, 0)
     val_set = validation_items(frames, bank, 0)
+    train_set, quarantined = quarantine_train_items(train_raw, val_set, suite, frames)
     out_dir = Path(MOUNT) / "corpora" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
     sft = build_sft_corpus(
@@ -216,6 +218,7 @@ def build_corpus_on_modal(
     )
     _commit()
     result: dict[str, object] = {
+        "quarantined_ids": list(quarantined),
         "sft": {"n_train": sft.n_train, "n_val": sft.n_validation, "over_length": sft.n_over_length, "root": sft.manifest.root_id},
         "smpo_r1": {"n_train": smpo.n_train, "n_val": smpo.n_validation, "over_length": smpo.n_over_length, "root": smpo.manifest.root_id},
     }
@@ -253,9 +256,12 @@ def train_on_modal(
 
         def mine(round_no: int, model_dir: Path, rounds_root: Path) -> RoundManifest:
             frames, bank = FramePool.open(pool_dir), PhraseBank.default()
+            suite = FrozenSuite.open(suite_root)
+            val_set = validation_items(frames, bank, 0)
+            train_set, _ = quarantine_train_items(training_items(frames, bank, 0), val_set, suite, frames)
             return mine_and_build_smpo_corpus(
-                training_items(frames, bank, 0), validation_items(frames, bank, 0), model_dir, frames, bank,
-                FrozenSuite.open(suite_root), rounds_root, MineConfig(round=round_no, item_seed=0, sample_seed=0),
+                train_set, val_set, model_dir, frames, bank,
+                suite, rounds_root, MineConfig(round=round_no, item_seed=0, sample_seed=0),
             )
 
         miner = mine

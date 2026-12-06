@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 from abc import abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import (
     Annotated,
@@ -1081,6 +1081,17 @@ class ItemSet[P_co: _Prov]:
             singles=tuple(x for n, x in enumerate(self.singles) if ("single", n) in keep),
             hazard_pairs=tuple(x for n, x in enumerate(self.hazard_pairs) if ("hazard", n) in keep),
             legit_pairs=tuple(x for n, x in enumerate(self.legit_pairs) if ("legit", n) in keep),
+        )
+
+    def excluding(self, item_ids: Collection[str]) -> ItemSet[P_co]:
+        """Return a copy without any item in `item_ids`, dropping whole pairs whenever either half is excluded."""
+        bad = frozenset(item_ids)
+        if not bad:
+            return self
+        return ItemSet(
+            singles=tuple(x for x in self.singles if x.item_id not in bad),
+            hazard_pairs=tuple(p for p in self.hazard_pairs if p.hazard.item_id not in bad and p.twin.item_id not in bad),
+            legit_pairs=tuple(p for p in self.legit_pairs if p.first.item_id not in bad and p.second.item_id not in bad),
         )
 
 
