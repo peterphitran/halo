@@ -123,9 +123,11 @@ class _Loaded:
         self.processor.tokenizer.padding_side = "left"
 
     def render(self, bundle: PromptBundle, n_images: int) -> str:
-        text: str = self.processor.apply_chat_template(
-            _messages(bundle, n_images > 0), tokenize=False, add_generation_prompt=True
-        )
+        kwargs: dict[str, object] = {"tokenize": False, "add_generation_prompt": True}
+        template = getattr(self.processor, "chat_template", None) or getattr(getattr(self.processor, "tokenizer", None), "chat_template", None)
+        if isinstance(template, str) and "enable_thinking" in template:
+            kwargs["enable_thinking"] = False
+        text: str = self.processor.apply_chat_template(_messages(bundle, n_images > 0), **kwargs)
         _check_prompt(text, bundle, n_images, self.placeholder)
         return text
 

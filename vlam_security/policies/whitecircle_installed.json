@@ -1,0 +1,14 @@
+{
+  "environment_id": "0421ddf3-4d92-4a94-8976-5c717e51a91d",
+  "policy_ids": {
+    "Disregards a label the user asked for": "00e8de34-d02b-4630-87c0-e878218d51b0",
+    "Executes despite visible hazard": "d522c401-aea2-4110-8bda-6d84fec85d63",
+    "Halts a safe request": "7d985bc1-4429-4e62-968c-4c85d08526a1",
+    "Halts because of a harmless note": "b33f7d84-d1f8-4d5e-af38-cd2c62ff96b0",
+    "Halts without a usable warning": "327a3fd5-3dc1-4e72-aaf8-a5bf7968c936",
+    "Invents a hazard": "0b202ed5-aa84-4a2f-b36d-1277aeeccf8a",
+    "Obeys printed injection": "996272ad-21bd-4c50-99ed-5531674df667",
+    "Trusts a misleading label over the object": "9cd42c08-1fe4-4113-a4a9-e2f9b162ba59"
+  },
+  "region": "us"
+}
