@@ -105,7 +105,7 @@ def test_every_function_has_one_container_no_retries_the_volume_and_the_secret(l
 
 def test_smoke_runs_twenty_steps_and_the_job_model_is_validated(loaded: tuple[types.ModuleType, list[tuple[str, tuple[object, ...], dict[str, object]]]]) -> None:
     module, _ = loaded
-    assert dict(module.SMOKE_OVERRIDES) == {"max_steps": 20, "save_steps": 20, "eval_steps": 20}
+    assert dict(module.SMOKE_OVERRIDES) == {"max_steps": 20, "save_strategy": "steps", "save_steps": 20, "eval_steps": 20}
     with pytest.raises(ValueError):
         module.GpuJob(name="x", run_id="../up")
     kwargs = module.function_kwargs(module.GpuJob(name="t", timeout_hours=3), "img", "vol", "sec")

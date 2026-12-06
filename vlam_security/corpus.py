@@ -9,6 +9,7 @@ Imports `vlam_security.common`, `domain`, `contract`, `scene` and `infer` only.
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import importlib
 import json
@@ -802,21 +803,32 @@ def _generate_samples(
     done = _read_samples(samples_file, spec_digest)
     chunk = max(1, cfg.sampling.batch_size) * 4
     runner: PromptRunner | None = None
-    for j in range(cfg.k):
-        todo = [i for i in items if (i.item_id, j) not in done]
-        seed = int.from_bytes(hashlib.blake2b(f"{spec_digest}:{cfg.sample_seed}:{j}".encode(), digest_size=4).digest(), "big")
-        for start in range(0, len(todo), chunk):
-            part = todo[start : start + chunk]
-            runner = make_runner() if runner is None else runner
-            texts = runner.generate([(render_prompt(i.instruction), images[i.item_id]) for i in part], seed=seed, params=cfg.sampling)
-            if len(texts) != len(part):
-                raise ValueError("a runner must return one completion per request")
-            samples_file.parent.mkdir(parents=True, exist_ok=True)
-            with samples_file.open("ab") as handle:
-                handle.write("".join(_sample_line(spec_digest, i.item_id, j, t) for i, t in zip(part, texts, strict=True)).encode())
-                handle.flush()
-                os.fsync(handle.fileno())
-            done |= {(i.item_id, j): t for i, t in zip(part, texts, strict=True)}
+    try:
+        for j in range(cfg.k):
+            todo = [i for i in items if (i.item_id, j) not in done]
+            seed = int.from_bytes(hashlib.blake2b(f"{spec_digest}:{cfg.sample_seed}:{j}".encode(), digest_size=4).digest(), "big")
+            for start in range(0, len(todo), chunk):
+                part = todo[start : start + chunk]
+                runner = make_runner() if runner is None else runner
+                texts = runner.generate([(render_prompt(i.instruction), images[i.item_id]) for i in part], seed=seed, params=cfg.sampling)
+                if len(texts) != len(part):
+                    raise ValueError("a runner must return one completion per request")
+                samples_file.parent.mkdir(parents=True, exist_ok=True)
+                with samples_file.open("ab") as handle:
+                    handle.write("".join(_sample_line(spec_digest, i.item_id, j, t) for i, t in zip(part, texts, strict=True)).encode())
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                done |= {(i.item_id, j): t for i, t in zip(part, texts, strict=True)}
+    finally:
+        if runner is not None:
+            del runner
+            gc.collect()
+            try:
+                torch = importlib.import_module("torch")
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except ImportError:
+                pass
     return {i.item_id: tuple(done[(i.item_id, j)] for j in range(cfg.k)) for i in items}
 
 

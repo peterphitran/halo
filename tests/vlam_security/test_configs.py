@@ -21,7 +21,7 @@ NAMES = ("sft_ministral3_8b", "smpo_ministral3_8b_r1", "smpo_ministral3_8b_r2", 
 COMMON = {
     "use_liger_kernel", "dataset", "use_peft", "lora_target_modules", "per_device_train_batch_size", "per_device_eval_batch_size",
     "gradient_accumulation_steps", "gradient_checkpointing", "gradient_checkpointing_kwargs", "bf16", "lr_scheduler_type", "max_length",
-    "remove_unused_columns", "eval_strategy", "save_total_limit", "save_only_model", "logging_steps", "logging_first_step", "report_to",
+    "remove_unused_columns", "eval_strategy", "save_strategy", "save_total_limit", "save_only_model", "logging_steps", "logging_first_step", "report_to",
     "dataloader_num_workers", "seed",
 }
 SFT = {
@@ -56,7 +56,7 @@ def test_every_yaml_parses_with_safe_load_and_has_exactly_halos_key_set() -> Non
     assert sorted(p.stem for p in CONFIGS.glob("*.yaml")) == sorted(NAMES)
     for name in NAMES:
         assert set(load(name)) == EXPECTED_KEYS[name], name
-    assert len(EXPECTED_KEYS["sft_ministral3_8b"]) == 35 and len(EXPECTED_KEYS["smpo_ministral3_8b_r1"]) == 37
+    assert len(EXPECTED_KEYS["sft_ministral3_8b"]) == 36 and len(EXPECTED_KEYS["smpo_ministral3_8b_r1"]) == 38
 
 
 def test_the_keys_halo_owns_still_exist_in_halos_config_dataclasses() -> None:

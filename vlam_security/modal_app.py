@@ -78,7 +78,9 @@ ENV: Final[Mapping[str, str]] = {
 IGNORE: Final = [
     ".env", "**/.env", "**/.env.*", ".git", "__pycache__", "*.pyc", ".mypy_cache", ".pytest_cache", "checkpoints", "/tmp",
 ]
-SMOKE_OVERRIDES: Final[Mapping[str, str | int | float | bool]] = {"max_steps": 20, "save_steps": 20, "eval_steps": 20}
+SMOKE_OVERRIDES: Final[Mapping[str, str | int | float | bool]] = {
+    "max_steps": 20, "save_strategy": "steps", "save_steps": 20, "eval_steps": 20,
+}
 _VRAM_POLL_SECONDS: Final = 5.0
 F = TypeVar("F", bound=Callable[..., object])
 
