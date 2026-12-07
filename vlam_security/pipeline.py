@@ -725,12 +725,18 @@ def _train(resolved: _Resolved, prepared: Path, tree: str, cfg: PipelineConfig) 
     return _VerifiedAdapter(directory=adapter_dir, proof=proof, done=done)
 
 
+def _stage_base_revision(stage: _TrainStage, repo_root: Path) -> str:
+    text = (repo_root / stage.config).read_text(encoding="utf-8")
+    match = re.search(r"^model_revision:\s*([0-9a-f]{40})\s*$", text, re.MULTILINE)
+    return match.group(1) if match is not None else BASE_MODEL_REVISION
+
+
 def _merge(resolved: _Resolved, adapter: _VerifiedAdapter, tree: str, cfg: PipelineConfig) -> _MergeMarker:
     """Merge EXACTLY `adapter.directory` into `<merged>.tmp-<pid>`, re-prove that directory and require the same framed
     digest AFTER the merge (StageCorrupt if it moved), write the marker last, publish atomically, commit."""
     tmp = resolved.merged_dir.with_name(f"{resolved.merged_dir.name}.tmp-{os.getpid()}")
     shutil.rmtree(tmp, ignore_errors=True)
-    code = cfg.launcher.merge(adapter.directory, tmp, base_revision=BASE_MODEL_REVISION)
+    code = cfg.launcher.merge(adapter.directory, tmp, base_revision=_stage_base_revision(resolved.stage, cfg.repo_root))
     if code != 0:
         shutil.rmtree(tmp, ignore_errors=True)
         raise StageFailed(f"{resolved.stage.name}: merge exited {code}")
@@ -800,6 +806,13 @@ def _run_mine(stage: _MineStage, cfg: PipelineConfig, done: Mapping[str, _Done],
         tree_sha256=manifest.dataset_tree_sha256, local_dir=str(round_dataset_dir(rounds_root, manifest)),
     )
     return StageResult(name=name, status="mined", digest=manifest.digest(), dataset_revision=manifest.digest())
+
+
+def run_sft_stage(cfg: PipelineConfig, *, config_rel: str, name: str) -> StageResult:
+    """Run one standalone SFT stage (used for cross-model transfer checks such as Qwen3.5-9B) through the exact same
+    verified recovery, adapter proof, merge and volume commit machinery as the main pipeline."""
+    stage = _TrainStage(method="sft", config=config_rel, name=name, dataset_config=CONFIG_SFT)
+    return _run_stage(stage, cfg, _bind_hub(CONFIG_SFT, cfg), {})
 
 
 def run_pipeline(cfg: PipelineConfig) -> list[StageResult]:

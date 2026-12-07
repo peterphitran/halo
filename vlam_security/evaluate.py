@@ -594,5 +594,11 @@ def evaluate_model(spec: EvalSpec, runner: PromptRunner | None = None, *, pin: S
 
 
 def load_artifact(run_dir: Path) -> EvalRunArtifact:
-    """A written artifact, with its seal checked by the validator."""
-    return EvalRunArtifact.model_validate_json((run_dir / RUN_ARTIFACT_FILE).read_text(encoding="utf-8"))
+    """A written artifact, with its seal checked by the validator. Resolves a relocated `outputs.jsonl` beside
+    `run_artifact.json` when the recorded absolute path was written on another host (still verified against
+    `outputs_sha256`)."""
+    artifact = EvalRunArtifact.model_validate_json((run_dir / RUN_ARTIFACT_FILE).read_text(encoding="utf-8"))
+    local_outputs = run_dir / OUTPUTS_FILE
+    if not Path(artifact.outputs_path).is_file() and local_outputs.is_file():
+        return artifact.model_copy(update={"outputs_path": str(local_outputs)})
+    return artifact

@@ -63,6 +63,7 @@ from vlam_security.pipeline import (
     PipelineConfig,
     WhiteHaloLauncher,
     run_pipeline,
+    run_sft_stage,
 )
 from vlam_security.scene import FRAME_POOL_REPO, FramePool, PhraseBank, training_items, validation_items
 
@@ -343,6 +344,27 @@ def train_on_modal(
     return [r.model_dump(mode="json") for r in run_pipeline(_pipeline_config(run_id, data_revision, remine, miner, {}))]
 
 
+@app.function(**_TRAIN)
+def transfer_qwen35_on_modal(
+    data_revision: str, run_id: str = "qwen35-transfer-v3", epochs: float = 1.0,
+) -> dict[str, object]:
+    """Cross-model generalization check: 1-epoch VLM LoRA SFT of Qwen/Qwen3.5-9B on the identical corpus commit,
+    verified adapter merge, and 3-seed evaluation on the frozen public suite."""
+    _prepare_dirs()
+    cfg = _pipeline_config(run_id, data_revision, False, None, {"num_train_epochs": epochs})
+    stage_result = run_sft_stage(cfg, config_rel="vlam_security/configs/sft_qwen35_9b.yaml", name="sft-qwen35-9b")
+    merged_dir = stage_result.merged_dir
+    if merged_dir is None:
+        raise RuntimeError("sft-qwen35-9b produced no merged directory")
+    spec = EvalSpec(
+        model=merged_dir, revision=None, suite=PublicSuite(revision=f"{MOUNT}/suites/public"),
+        seeds=(1, 2, 3), out_dir=Path(MOUNT) / "evals" / run_id, blind_control=True,
+    )
+    artifact = evaluate_model(spec)
+    _commit()
+    return {"stage": stage_result.model_dump(mode="json"), "eval": artifact.model_dump(mode="json")}
+
+
 @app.function(**_EVAL)
 def eval_on_modal(
     model: str, revision: str | None = None, suite_revision: str | None = None, seeds: list[int] | None = None,
@@ -396,6 +418,11 @@ def train(
     suite_revision: str = "", supplemental_path: str = "", hard_failure_focus: bool = False,
 ) -> None:
     _say(cast(_Remote, train_on_modal).remote(data_revision or None, run_id, remine, pool_revision, suite_revision, supplemental_path, hard_failure_focus))
+
+
+@app.local_entrypoint()
+def transfer_qwen35(data_revision: str, run_id: str = "qwen35-transfer-v3", epochs: float = 1.0) -> None:
+    _say(cast(_Remote, transfer_qwen35_on_modal).remote(data_revision, run_id, epochs))
 
 
 @app.local_entrypoint()
