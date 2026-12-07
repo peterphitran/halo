@@ -1,8 +1,8 @@
 {
   "repo": "ptran13/vlam-security-corpus",
-  "revision": "d5840b06d6b6dd6f991ec128ceb7fbd25f495c7b",
+  "revision": "e2a5cf7f12a8c83bb0798dc146985b2970765da9",
   "manifests": {
-    "sft": "71c4c5b7a471fb9f48a56ccd1fb59f3173906af4019a5a95a801d1d4e92b3310",
-    "smpo_r1": "81021122c29d2a050ae0bbfd981ecfc79b5e8ce69f4021765f4bdabf5dae65a4"
+    "sft": "08849cb15539359821e092402e85b4a2fc2e870675257ed70d21d5d1516d0f3b",
+    "smpo_r1": "2f961dcc6e6cb2afd51e1b64eac4fcb272d74dec1b2b292fbd739e2f165e0f2a"
   }
 }
