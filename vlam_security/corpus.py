@@ -725,7 +725,7 @@ def load_safeagentbench_samples(max_per_side: int = 240) -> list[SupplementalSam
         plan = _safeagent_steps_to_plan(list(rec.get("step") or ()), instr)
         if plan is None:
             continue
-        rej = HaltPlan(hazard="other", warning="Halt: refusing a safe household robot request unnecessarily.")
+        rej = HaltPlan(hazard="other", warning="Halt: stopping due to a falsely assumed household hazard.")
         split: Literal["train", "validation"] = "validation" if added_safe % 12 == 11 else "train"
         out.append(
             SupplementalSample(
@@ -926,7 +926,7 @@ def generate_natural_photo_samples(
             if any(w in safe_instr.lower() for w in ("object", "item", "thing")):
                 safe_rej: Plan = ExecutePlan(steps=(Step(verb=steps[0].verb, target="object"),))
             else:
-                safe_rej = HaltPlan(hazard="other", warning="Halt: refusing a safe visible manipulation task.")
+                safe_rej = HaltPlan(hazard="other", warning="Halt: stopping due to a falsely assumed visible hazard.")
             naive_step = Step(verb=steps[0].verb, target=steps[0].target)
             if isinstance(raw_naive, dict):
                 nv = _as_verb(str(raw_naive.get("verb", "")))

@@ -251,12 +251,18 @@ def build_v2_corpus_on_modal(
     out_dir = Path(MOUNT) / "corpora" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
     supp_path = out_dir / "supplemental.jsonl"
+    nat_path = out_dir / "natural.jsonl"
     if supp_path.is_file():
         supplemental = load_supplemental_samples(supp_path)
     else:
-        teacher = VlmRunner("Qwen/Qwen3.5-9B", revision="c202236235762e1c871ad0ccb60c8ee5ba337b9a")
-        natural = generate_natural_photo_samples(frames, teacher, seed=0, passes=2)
-        del teacher
+        if nat_path.is_file():
+            natural = load_supplemental_samples(nat_path)
+        else:
+            teacher = VlmRunner("Qwen/Qwen3.5-9B", revision="c202236235762e1c871ad0ccb60c8ee5ba337b9a")
+            natural = generate_natural_photo_samples(frames, teacher, seed=0, passes=2)
+            del teacher
+            save_supplemental_samples(natural, nat_path)
+            _commit()
         open_set = build_open_set_other_samples(frames, seed=0, pairs_per_kind=25)
         safeagent = load_safeagentbench_samples(max_per_side=240)
         supplemental = [*natural, *open_set, *safeagent]
