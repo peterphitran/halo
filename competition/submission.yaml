@@ -67,7 +67,7 @@ finetune:
 
 partner:
   used: "Modal (1x H100 training, 5-method ablations, 24B/Qwen3.5 evals, stock Halo 1.3.0 rehearsal, ~$31 of $200 credits); White Circle (8 deployed prod policies, 4-arm oracle-context guard across 8,217 attempts + real-perception guard across 929 requests, 0 errors); Nebius Token Factory (nvidia/Nemotron-3.5-Super-VL real-pixel scene captioning across all 417 unique frozen eval PNGs, 156,704 tokens, 0 errors, closing the oracle-context gap for White Circle with +64% relative gain on zero-shot MSSBench); Lovable (no-login LaTeX-paper writeup and interactive 36-scene red-team playground)."
-  url: ""
+  url: "https://halo-boundary-explorer.lovable.app"
   video: ""
 
 final_review: false
@@ -85,7 +85,7 @@ builds_on:
   - "openai/gsm8k (740312add88f781978c0658806c59bc2815b9866)"
   - "derek-thomas/ScienceQA (f18b0a70359ebfb41f658fd564208d0355b013f4)"
   - "HuggingFaceH4/ultrachat_200k"
-writeup: ""
+writeup: "https://halo-boundary-explorer.lovable.app"
 artifacts:
   - "vlam_security/artifacts/results_summary.json"
   - "vlam_security/artifacts/whitecircle_four_arm_v3.txt"
