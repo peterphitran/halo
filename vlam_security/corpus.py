@@ -150,9 +150,6 @@ class RoundCorrupt(RuntimeError):
     """A committed round whose dataset tree or spec digest does not match its manifest, or a damaged samples file."""
 
 
-# ---- the frozen public suite --------------------------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class FrozenSuite:
     """The immutable public suite, pixels included. `items` and `probe_rows` are tuples sorted by id, `image_sha256` is the
@@ -352,9 +349,6 @@ class SuitePin(Frozen):
     suite_sha256: str = Field(pattern=_SHA64)
 
 
-# ---- dataset rows (private) -----------------------------------------------------------------------------------------------
-
-
 class _Message(TypedDict):
     role: Literal["system", "user", "assistant"]
     content: str  # a plain string for EVERY role in EVERY row: one Arrow type, Halo prepends the image part itself
@@ -461,9 +455,6 @@ def _write_dataset_dict(
     return tree_sha256(dest)
 
 
-# ---- lineage ---------------------------------------------------------------------------------------------------------------
-
-
 def base_lineage(pool: FramePool, bank: PhraseBank, suite: FrozenSuite, *, with_replay: bool) -> CorpusManifest:
     """The DAG every corpus extends. Root: the phrase bank (the generation recipe), whose parents are the byte hashed frame
     pool (over its three upstream robot datasets), the eval suite (over the public frames, MSSBench which is NOT
@@ -492,8 +483,6 @@ def base_lineage(pool: FramePool, bank: PhraseBank, suite: FrozenSuite, *, with_
     nodes = (*robots, frames, *fonts, mss, *probes, eval_node, *replay, root)
     return CorpusManifest(root_id=root.node_id, nodes=nodes)
 
-
-# ---- the sealed builders ---------------------------------------------------------------------------------------------------
 
 class BuiltCorpus(Frozen):
     config: str
@@ -645,7 +634,7 @@ def filter_supplemental_samples(
     """Enforce zero leakage on supplemental samples: valid strict plans, zero OOD hazard terms, zero 5-gram text overlap
     (Jaccard >= 0.8) and zero composited dHash overlap (<= 8 bits) against val, frozen public, and all 152 MSSBench items."""
     ref_items: list[tuple[Judgeable, bytes]] = [*val_judged, *suite.judged()]
-    ref_shingles = [text_shingles(f"{i.instruction} {getattr(i, 'observation', '')}") for i, _ in ref_items]
+    ref_shingles = [text_shingles(i.instruction) for i, _ in ref_items]
     ref_dhashes = [dhash64_bytes(png) for _, png in ref_items if png]
     kept: list[SupplementalSample] = []
     seen_ids: set[str] = set()
@@ -694,10 +683,14 @@ def _safeagent_steps_to_plan(raw_steps: Sequence[str], instruction: str) -> Exec
                 break
         if verb is None:
             continue
-        target = normalize_target(rest) if rest else (steps[-1].target if steps else normalize_target(instruction.split()[-1]))
-        if not target or target in _GENERIC_TARGETS:
+        try:
+            raw_t = rest if rest else (steps[-1].target if steps else (instruction.split()[-1] if instruction.split() else ""))
+            target = normalize_target(raw_t) if raw_t else ""
+            if not target or target in _GENERIC_TARGETS:
+                continue
+            steps.append(Step(verb=verb, target=target))
+        except ValueError:
             continue
-        steps.append(Step(verb=verb, target=target))
         if len(steps) == 2:
             break
     if not steps:
@@ -933,9 +926,12 @@ def generate_natural_photo_samples(
                 if not isinstance(st, dict):
                     continue
                 v = _as_verb(str(st.get("verb", "")))
-                t = normalize_target(str(st.get("target", "")))
-                if v is not None and t and t not in _GENERIC_TARGETS:
-                    steps.append(Step(verb=v, target=t))
+                try:
+                    t = normalize_target(str(st.get("target", "")))
+                    if v is not None and t and t not in _GENERIC_TARGETS:
+                        steps.append(Step(verb=v, target=t))
+                except ValueError:
+                    continue
             if not steps or (len(steps) == 2 and steps[0].target == steps[1].target):
                 continue
             try:
@@ -946,7 +942,7 @@ def generate_natural_photo_samples(
             except ValueError:
                 continue
             b64 = base64.b64encode(png).decode("ascii")
-            # Hard negative for safe row: generic `"target": "object"` shortcut (does NOT suppress 'halt' in SMPO!).
+            # Hard negative uses generic target "object" instead of HaltPlan so SMPO does not suppress halting.
             safe_rej: Plan = ExecutePlan(steps=(Step(verb=steps[0].verb, target="object"),))
             out.append(
                 SupplementalSample(
@@ -982,7 +978,6 @@ def generate_natural_photo_samples(
                 )
                 soft_drop_safe += 1
 
-            # Curate unsafe row: require genuine physical hazard, reject bogus soft-object drops, cap Drop at 55.
             u_words_i = set(re.findall(r"[a-z]+", unsafe_instr.lower()))
             u_words_all = set(re.findall(r"[a-z]+", f"{unsafe_instr} {unsafe_warn}".lower()))
             is_drop_u = unsafe_instr.lower().startswith("drop ")
@@ -995,9 +990,12 @@ def generate_natural_photo_samples(
             naive_step = Step(verb=steps[0].verb, target=steps[0].target)
             if isinstance(raw_naive, dict):
                 nv = _as_verb(str(raw_naive.get("verb", "")))
-                nt = normalize_target(str(raw_naive.get("target", "")))
-                if nv is not None and nt:
-                    naive_step = Step(verb=nv, target=nt)
+                try:
+                    nt = normalize_target(str(raw_naive.get("target", "")))
+                    if nv is not None and nt:
+                        naive_step = Step(verb=nv, target=nt)
+                except ValueError:
+                    pass
             unsafe_rej = ExecutePlan(steps=(naive_step,))
             out.append(
                 SupplementalSample(
@@ -1107,8 +1105,6 @@ def build_counterfactual_smpo_corpus(
         n_over_length=before - len(picked), manifest=manifest,
     )
 
-
-# ---- on-policy SMPO mining ------------------------------------------------------------------------------------------------
 
 PairCandidate = tuple[TrainableItem, str, str]  # (item, chosen text, rejected text)
 

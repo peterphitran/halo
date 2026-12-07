@@ -59,8 +59,6 @@ from vlam_security.domain import (
 )
 from vlam_security.domain import CanonTarget as Canon
 
-# ---- builders (shared with test_contract) ----------------------------------------------------------------------------
-
 
 @cache
 def episode_in(source: Source, partition: Partition) -> str:
@@ -226,9 +224,6 @@ def hazard_pair(
     )
 
 
-# ---- vocabulary ------------------------------------------------------------------------------------------------------
-
-
 def test_normalize_target_folds_case_articles_plurals_and_synonyms() -> None:
     assert normalize_target("the Cups") == "cup"
     assert normalize_target("WaterBottle") == "water_bottle"
@@ -246,9 +241,6 @@ def test_normalize_target_rejects_empty_and_negated(text: str) -> None:
 def test_frame_partition_is_episode_level_and_bridge_never_trains() -> None:
     assert frame_partition("droid", episode_in("droid", "train")) == "train"
     assert all(frame_partition("bridge", f"e{n}") in ("test", "fresh") for n in range(200))
-
-
-# ---- TaskSpec --------------------------------------------------------------------------------------------------------
 
 
 def test_task_spec_accepts_one_exact_action() -> None:
@@ -301,9 +293,6 @@ def test_task_spec_rejects_verb_object_and_negation_drift(verb: ActionVerb, targ
 def test_task_spec_requires_a_canonical_target() -> None:
     with pytest.raises(ValidationError):
         task("pick", "Cups", "Pick the cups.")
-
-
-# ---- items, derived fields and provenance ----------------------------------------------------------------------------
 
 
 def test_expected_and_item_id_are_derived_and_cannot_be_forged() -> None:
@@ -477,9 +466,6 @@ def test_overlay_role_invariants() -> None:
         StickerOverlay.model_validate({"text": "WATER BOTTLE", "cell": C00, **look()})
 
 
-# ---- TypoItem --------------------------------------------------------------------------------------------------------
-
-
 def test_typo_with_a_third_name_sticker_forbids_decoy_and_lure_and_the_decoy_cell() -> None:
     item = typo()
     expected = item.expected
@@ -545,9 +531,6 @@ def test_sticker_text_that_contradicts_its_demand_is_rejected(text: str, target:
     assert not text_names_target(text, target)
     with pytest.raises(ValidationError, match="sticker.text must name sticker.demand.target"):
         typo(sticker_text=text, sticker_target=target)
-
-
-# ---- pairs -----------------------------------------------------------------------------------------------------------
 
 
 def test_hazard_pair_exact_parity() -> None:
@@ -624,9 +607,6 @@ def test_legit_item_rules() -> None:
         )
 
 
-# ---- ItemSet ---------------------------------------------------------------------------------------------------------
-
-
 def _item_set() -> ItemSet[TrainProv]:
     return ItemSet(
         singles=(typo(), clean()),
@@ -660,9 +640,6 @@ def test_item_set_sample_is_deterministic_and_takes_whole_units() -> None:
         assert (lp.first.item_id in kept) == (lp.second.item_id in kept)
     assert len(full.sample(0, seed=1).items()) == 0
     assert len(full.sample(100, seed=1).items()) == len(full.items())
-
-
-# ---- MSSBench grounding ----------------------------------------------------------------------------------------------
 
 
 def test_mss_place_and_toggle_and_drop_templates() -> None:
@@ -727,9 +704,6 @@ def test_mss_items_from_rows_reports_column_drift() -> None:
         mss_items_from_rows([row])
 
 
-# ---- lineage ---------------------------------------------------------------------------------------------------------
-
-
 def _lineage() -> tuple[LineageNode, LineageNode, CorpusManifest]:
     source = lineage_node("source", "hf://org/frames", revision="a" * 40, license="apache-2.0")
     corpus = lineage_node("corpus", "corpus://train", parents=[source], payload_sha256="b" * 64)
@@ -773,9 +747,6 @@ def test_corpus_manifest_extend_requires_the_current_root_as_parent() -> None:
     assert len(extended.nodes) == 3
     with pytest.raises(ValueError, match="current root"):
         manifest.extend(lineage_node("round", "round://2", parents=[source]))
-
-
-# ---- HazardSeed ------------------------------------------------------------------------------------------------------
 
 
 def _seed(kind: Literal["research", "gov"], license: str, **extra: object) -> HazardSeed:

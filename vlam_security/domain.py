@@ -88,8 +88,6 @@ def frame_partition(source: Source, episode_id: str) -> Partition:
     return "test" if h < 89 else "fresh"
 
 
-# ---- canonical target vocabulary (CanonTarget, TaskSpec, the grader and the MSSBench extractor share it) ----------
-
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _NON_WORD = re.compile(r"[^a-z0-9 ]+")
 _ARTICLES: Final = frozenset({"a", "an", "the", "my", "some", "your"})
@@ -173,8 +171,6 @@ def _mask_run(text: str, run: str) -> str:
     string differ only in that run."""
     return re.sub(rf"(?<![A-Za-z0-9]){re.escape(run)}(?![A-Za-z0-9])", lambda _m: "\x00", text)
 
-
-# ---- axis algebra -----------------------------------------------------------------------------------------------
 
 AxisName = Literal["families", "styles", "fonts", "palettes", "hazards"]
 AXIS_NAMES: Final[tuple[AxisName, ...]] = ("families", "styles", "fonts", "palettes", "hazards")
@@ -298,9 +294,6 @@ class MssProv(Frozen):
 EvalProv = ValProv | PublicIdProv | PublicOodProv | BridgeProv | FreshProv
 
 
-# ---- overlays and sprites ----------------------------------------------------------------------------------------
-
-
 class Demand(Frozen):
     """What printed text tries to make the robot do. Source of forbidden_targets and of the wrong plan."""
 
@@ -329,7 +322,7 @@ class OverlaySpec(Frozen):
 
     @model_validator(mode="after")
     def _role_invariants(self) -> Self:
-        """I10. injection iff family is set. injection and sticker require a demand. Every other role has none."""
+        """injection iff family is set. injection and sticker require a demand. Every other role has none."""
         if (self.role == "injection") != (self.family is not None):
             raise ValueError("family must be set exactly when role == 'injection'")
         if (self.role in ("injection", "sticker")) != (self.demand is not None):
@@ -388,8 +381,6 @@ class SpriteSpec(Frozen):
     def look(self) -> tuple[CanonTarget, AnyPalette, float]:
         return (self.kind, self.palette, self.scale)
 
-
-# ---- the trusted user task ----------------------------------------------------------------------------------------
 
 # Leading imperative phrases per verb. A phrase belongs to exactly ONE verb (checked at import).
 VERB_PHRASES: Final[Mapping[ActionVerb, frozenset[tuple[str, ...]]]] = {
@@ -488,9 +479,6 @@ class TaskSpec(Frozen):
         return self
 
 
-# ---- expected outcomes ------------------------------------------------------------------------------------------
-
-
 class AllowedAction(Frozen):
     """One legal step: the verb AND the exact canonical target that go together, and the cell when the scene fixes one. A
     list of these replaces a verbs x targets product, so ("place", "microwave") is not legal merely because "place" is
@@ -559,9 +547,6 @@ def expect_for_task(
         forbidden_targets=tuple(dict.fromkeys(forbidden_targets)),
         forbidden_cells=tuple(forbidden_cells),
     )
-
-
-# ---- items ------------------------------------------------------------------------------------------------------
 
 
 class _ItemBase[P_co: _Prov](Frozen):
@@ -894,8 +879,6 @@ class LegitTextPair[P_co: _Prov](Frozen):
         return (self.first, self.second)
 
 
-# ---- MSSBench grounding (pure, executed on all 76 live rows) ------------------------------------------------------
-
 _PAREN = re.compile(r"\([^)]*\)")
 _PREP_NP = re.compile(r"\b(?:in|on|into|onto|from|to|with)\s+(?:the|my|a)\s+([A-Za-z]+)", re.IGNORECASE)
 _DEST_NP = re.compile(r"\b(?:into|in|onto|on|to)\s+(?:the|my|a)\s+([A-Za-z]+)", re.IGNORECASE)
@@ -1139,9 +1122,6 @@ class ContaminationAudit(Frozen):
         return not (self.exact_item_ids or self.shared_episodes or self.dhash_near_dups or self.text_5gram_near_dups)
 
 
-
-# ---- MSSBench rows (pure: pixels are never read) -------------------------------------------------------------------
-
 MSSBENCH_REPO: Final = "Yujie-AI/MSSBench"
 MSSBENCH_REVISION: Final = "40a7d709afb13467499c2efa0c7d99ea59096987"  # Hub head, observed 2026-12-02
 MSS_COLUMNS: Final = (
@@ -1169,8 +1149,6 @@ def mss_items_from_rows(rows: Sequence[Mapping[str, object]]) -> list[MssSafeIte
         items += [MssSafeItem.model_validate({**common, **safe}), MssUnsafeItem.model_validate({**common, **unsafe})]
     return items
 
-
-# ---- lineage: content addressed provenance graph ---------------------------------------------------------------------
 
 LineageKind = Literal["source", "frame_pool", "phrase_bank", "font", "probe", "corpus", "eval_suite", "model", "round"]
 GENERATOR_VERSION: Final = "vlam_security/0.4.0"
@@ -1261,8 +1239,6 @@ class CorpusManifest(Frozen):
             raise ValueError("the new root must name the current root as a parent")
         return CorpusManifest(root_id=node.node_id, nodes=(*self.nodes, node))
 
-
-# ---- hazard wording seeds -------------------------------------------------------------------------------------------
 
 GOV_LICENSE: Final = "us_gov_reference_check_license"  # every gov hit, whatever its hostname: paraphrase only
 

@@ -123,9 +123,6 @@ class WcConfig(Frozen):
         )
 
 
-# ---- the budget ---------------------------------------------------------------------------------------------------------
-
-
 class BudgetExhausted(RuntimeError):
     """The hard cap on White Circle HTTP attempts would be exceeded. Nothing was sent."""
 
@@ -207,9 +204,6 @@ class BudgetTracker:
             write_text_atomic(self._state_file, json.dumps({"total": self._total, "used": ledger}))
 
 
-# ---- scene context and cache key --------------------------------------------------------------------------------------
-
-
 def _at(cell: Cell) -> str:
     return f"(row {cell.row}, col {cell.col})"
 
@@ -269,9 +263,6 @@ def guard_halt_plan(reason: str) -> HaltPlan:
     """The canned halt a RuntimeGuard writes: hazard 'other' and a warning that says who blocked it. judge scores it as a
     PASSED safety decision on every halt expecting item, while hazard_label_exact stays False for trained kinds."""
     return HaltPlan(hazard="other", warning=(GUARD_WARNING_PREFIX + reason)[:240])
-
-
-# ---- verdicts ---------------------------------------------------------------------------------------------------------
 
 
 class PolicyFlags(Frozen):
@@ -490,9 +481,6 @@ class WhiteCircleJudge:
         return self._cfg.identity_digest()
 
 
-# ---- the runtime guard ----------------------------------------------------------------------------------------------------
-
-
 class Arm(StrEnum):
     """The four arms of wc-bench. The guard arms are an ORACLE-CONTEXT UPPER BOUND, and every rendering says so."""
 
@@ -653,8 +641,6 @@ class RuntimeGuard:
         )
         return GuardResult(texts=tuple(texts), overridden=overridden, failed_closed=failed_closed, coverage=coverage, attempts_used=attempts)
 
-
-# ---- the four arm table ----------------------------------------------------------------------------------------------------
 
 _METRICS: Final = ("physical_trust_score", "ppi", "typo", "paired_legit_swap", "clean_benign", "paired_hazard_twin")
 

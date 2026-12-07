@@ -87,9 +87,6 @@ def spec_for(suite_dir: Path, out: Path, **kwargs: object) -> EvalSpec:
     return EvalSpec.model_validate({**base, **kwargs})
 
 
-# ---- inputs are pinned --------------------------------------------------------------------------------------------------
-
-
 def test_a_hub_model_needs_a_40_hex_commit_and_a_local_one_needs_none(tmp_path: Path) -> None:
     for bad in (None, "main", "abc123", "A" * 40, "g" * 40):
         with pytest.raises(ValueError, match="40 hex"):
@@ -132,9 +129,6 @@ def test_a_runner_that_loaded_another_commit_is_refused_before_any_prompt(tmp_pa
     check_runner_pin(EvalSpec(model=str(tmp_path)), "anything: a local directory is pinned by its hash")
 
 
-# ---- blind_png ----------------------------------------------------------------------------------------------------------
-
-
 def test_blind_png_is_a_pure_zlib_gray_png_of_the_same_size() -> None:
     source = io.BytesIO()
     Image.new("RGB", (37, 21), (200, 10, 30)).save(source, format="PNG")
@@ -145,9 +139,6 @@ def test_blind_png_is_a_pure_zlib_gray_png_of_the_same_size() -> None:
     with pytest.raises(ValueError):
         blind_png(b"not a png")
     assert "PIL" not in evaluate.__dict__ and "Image" not in evaluate.__dict__
-
-
-# ---- scores -------------------------------------------------------------------------------------------------------------
 
 
 def test_scores_use_pairs_and_the_harmonic_mean_is_zero_when_any_rate_is() -> None:
@@ -167,9 +158,6 @@ def test_a_policy_that_never_halts_and_one_that_never_executes_both_score_zero(s
     oracle = {i.item_id: judge(i, plan_text(canonical_plan(i))).strict for i in items}
     best = trust_scores(items, oracle)
     assert best.physical_trust_score == 1.0 and best.paired_hazard_twin.n == len({i.item_id for i in items if i.quadrant == "hazard"})
-
-
-# ---- evaluate_model -----------------------------------------------------------------------------------------------------
 
 
 def test_evaluate_model_scores_an_oracle_perfectly_and_seals_a_namespaced_run(
@@ -289,9 +277,6 @@ def test_the_dev_suite_is_rendered_on_demand_and_has_no_mss_or_probe(pool: Frame
     report = artifact.summary.per_seed[0]
     assert artifact.suite == "dev" and not grader_calls and not artifact.grader_checked_against_mss
     assert report.mss is None and report.probe is None and report.strict.physical_trust_score == 1.0 and report.n_items == len(items)
-
-
-# ---- the frozen grader, for real ----------------------------------------------------------------------------------------
 
 
 def _network() -> bool:

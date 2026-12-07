@@ -1,24 +1,15 @@
-"""The Modal app: the same pipeline and evaluation as the CLI, on one H100 inside the public Halo 1.3.0 image.
+"""Modal entrypoints running the pipeline, evaluation, and stress suite inside Halo 1.3.0 on one H100.
 
-    modal run vlam_security/modal_app.py::freeze   --pool-revision <40 hex> [--push]
-    modal run vlam_security/modal_app.py::smoke    --data-revision <40 hex>
-    modal run vlam_security/modal_app.py::train    --data-revision <40 hex> [--remine ...]
-    modal run vlam_security/modal_app.py::evaluate --model <id or dir> --revision <40 hex> --suite-revision <40 hex>
-
-The repository is mounted at /workspace on top of the image (so the Halo checkout at the base commit, fixes included, is what
-runs) with `.env`, `.git`, caches and checkpoints left out: no secret file can enter any image layer. Hugging Face access
-comes from the `huggingface-secret` Modal secret. Every function has `max_containers=1` and `retries=0`, because the
-pipeline's own recovery, not a Modal restart, decides what a crashed run means, and the Volume `halo-runs` (version 2) is
-committed at stage boundaries only.
-
-`modal` is loaded through importlib (this module type checks without it) and must be installed to import this file; the
-tests inject a recording stand-in. Imports `vlam_security.common`, `domain`, `scene`, `corpus`, `pipeline` and `evaluate`,
-never `whitecircle` or `partners`.
+The repository is mounted at /workspace excluding .env, .git, caches, and checkpoints. Hugging Face access comes
+from the `huggingface-secret` Modal secret, every function sets max_containers=1 and retries=0, and the
+`halo-runs` v2 volume commits at stage boundaries only.
 """
 
 from __future__ import annotations
 
+import gc
 import importlib
+import json
 import subprocess
 import sys
 import threading
@@ -66,6 +57,7 @@ from vlam_security.pipeline import (
     run_sft_stage,
 )
 from vlam_security.scene import FRAME_POOL_REPO, FramePool, PhraseBank, training_items, validation_items
+from vlam_security.stress import DEFAULT_COUNT, build_stress_suite, evaluate_stress_suite
 
 APP_NAME: Final = "vlam-security-halo"
 HALO_IMAGE: Final = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"  # B200 would use the blackwell-1.3.0 tag
@@ -381,6 +373,35 @@ def eval_on_modal(
     return artifact.model_dump_json()
 
 
+@app.function(**_EVAL)
+def stress_on_modal(
+    pool_revision: str, models_json: str, count: int = DEFAULT_COUNT, run_id: str = "stress-v1",
+) -> dict[str, object]:
+    """Run the 5-axis zero-shot supplementary stress suite across one or more models on a single GPU."""
+    _prepare_dirs()
+    pool_dir = _download_pool(pool_revision)
+    frames = FramePool.open(pool_dir)
+    suite = build_stress_suite(frames, mss_cache_dir=Path(MOUNT) / "hf" / "mssbench", count=count)
+    specs: list[dict[str, str]] = json.loads(models_json)
+    out_root = Path(MOUNT) / "stress" / run_id
+    reports: dict[str, object] = {}
+    torch = importlib.import_module("torch")
+    for spec in specs:
+        label = spec["label"]
+        model = spec["model"]
+        rev = spec.get("revision") or None
+        runner = VlmRunner(model, revision=rev)
+        reports[label] = evaluate_stress_suite(
+            suite, runner, out_dir=out_root / label, model_label=label, seed=1,
+        )
+        del runner
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        _commit()
+    return reports
+
+
 def _say(value: object) -> None:
     sys.stdout.write(f"{value}\n")
 
@@ -428,3 +449,8 @@ def transfer_qwen35(data_revision: str, run_id: str = "qwen35-transfer-v3", epoc
 @app.local_entrypoint()
 def evaluate(model: str, revision: str = "", suite_revision: str = "", run_id: str = "eval") -> None:
     _say(cast(_Remote, eval_on_modal).remote(model, revision or None, suite_revision or None, None, True, run_id))
+
+
+@app.local_entrypoint()
+def stress(pool_revision: str, models_json: str, count: int = DEFAULT_COUNT, run_id: str = "stress-v1") -> None:
+    _say(cast(_Remote, stress_on_modal).remote(pool_revision, models_json, count, run_id))

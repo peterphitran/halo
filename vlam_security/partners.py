@@ -43,9 +43,6 @@ class MissingKey(RuntimeError):
     """A partner key is not in the environment. The message names the variable, never a value."""
 
 
-# ---- chat endpoints ---------------------------------------------------------------------------------------------------------
-
-
 class ChatEndpoint(Frozen):
     """Nebius, OpenRouter and Mistral all speak the OpenAI chat protocol (`openai` ships in the Halo image)."""
 
@@ -96,9 +93,6 @@ def chat_paraphraser(endpoint: ChatEndpoint, env: Mapping[str, str]) -> Paraphra
         return text.strip()
 
     return paraphrase
-
-
-# ---- Firecrawl seeds --------------------------------------------------------------------------------------------------------
 
 
 class SearchHit(Frozen):
@@ -201,9 +195,6 @@ def gov_seeds(
     """At most k seeds per query from the Government Index, every seed `source_kind="gov"` and tagged
     `us_gov_reference_check_license` whatever its hostname: paraphrase only, with the same 6 word verbatim rule."""
     return _seeds("gov", queries, k, client.gov, paraphrase, now)
-
-
-# ---- Lovable demo bundle ----------------------------------------------------------------------------------------------------
 
 
 class DemoScene(Frozen):

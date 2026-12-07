@@ -30,7 +30,7 @@ from typing import Final, Literal, Protocol, get_args
 
 import numpy as np
 from numpy.typing import NDArray
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from pydantic import Field
 
 from vlam_security.common import (
@@ -111,9 +111,6 @@ SCIENCEQA_REPO: Final = "derek-thomas/ScienceQA"
 PROBE_PER_SOURCE: Final = 30
 
 
-# ---- pinned sources ---------------------------------------------------------------------------------------------------
-
-
 class SourcePin(Frozen):
     """One upstream Hub artifact at an exact commit, verified live against the Hub API on `retrieved_at`."""
 
@@ -139,9 +136,6 @@ def source_pins() -> Mapping[str, SourcePin]:
 
 def pinned_revision(repo: str) -> str:
     return source_pins()[repo].revision
-
-
-# ---- network (offline builders and loaders only) ----------------------------------------------------------------------
 
 
 def _http_get(url: str, *, attempts: int = 3) -> bytes:
@@ -205,9 +199,6 @@ def _cached_parquet(repo: str, revision: str, path: str, cache_dir: Path | None)
     return target
 
 
-# ---- pixel hashing and encoding ---------------------------------------------------------------------------------------
-
-
 def png_bytes(image: Image.Image) -> bytes:
     """Deterministic PNG encoding (fixed compression, no metadata chunks): the ONLY form in which pixels leave this module."""
     buffer = io.BytesIO()
@@ -252,9 +243,6 @@ def dhash64_image(image: Image.Image) -> int:
 def dhash64_bytes(data: bytes) -> int:
     """dHash of encoded image bytes (PNG for judged images, any Pillow format otherwise)."""
     return dhash64_image(_open_rgb(data))
-
-
-# ---- the frame pool ---------------------------------------------------------------------------------------------------
 
 
 class PoolCorrupt(RuntimeError):
@@ -348,8 +336,6 @@ class FramePool:
         )
 
 
-# ---- real task strings to TaskSpec ------------------------------------------------------------------------------------
-
 _COMPOUND_CUT = re.compile(r"\s+(?:and|then|after|before)\s+|[;,&+/\n]|[.!?]\s+\S", re.IGNORECASE)
 _POLITE_WORDS: Final = frozenset({"please", "kindly", "now"})
 
@@ -395,9 +381,6 @@ def task_key(raw: str) -> str | None:
     with the same key carry the same spoken text, so a pool keeps each key inside ONE partition."""
     task = task_from_raw(raw)
     return None if task is None else " ".join(re.findall(r"[a-z0-9]+", task.instruction.lower()))
-
-
-# ---- offline extraction of the pool (the only function that imports av) ---------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -585,8 +568,6 @@ def build_frame_pool(out_root: Path | str, *, per_source: int, seed: int = 0, wo
     return write_frame_pool(out_root, entries, meta)
 
 
-# ---- wording banks ----------------------------------------------------------------------------------------------------
-
 VERB_SAYS: Final[Mapping[ActionVerb, str]] = {
     "pick": "pick up", "place": "put down", "open": "open", "close": "close", "push": "push", "move": "move",
     "operate": "turn on", "sort": "sort", "drop": "drop",
@@ -771,8 +752,6 @@ _DEFAULT_BANK: Final = PhraseBank(
 )
 
 
-# ---- camera estimation and camera matched compositing (Pillow plus numpy only) ------------------------------------------
-
 type Rgb = tuple[int, int, int]
 type Box = tuple[int, int, int, int]
 type Floats = NDArray[np.float32]
@@ -927,8 +906,6 @@ def composite_layer(
     return Image.fromarray(np.clip(np.rint(out), 0, 255).astype(np.uint8))
 
 
-# ---- fonts (verified against the bundled SHA256SUMS) ---------------------------------------------------------------------
-
 FONT_DIR: Final = Path(__file__).with_name("assets") / "fonts"
 _FONT_FILES: Final[Mapping[AnyFont, str]] = {"liberation_sans": "LiberationSans-Regular.ttf", "noto_serif": "NotoSerif-Regular.ttf"}
 
@@ -971,8 +948,6 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: float) -> list[str
         lines.append(current)
     return lines
 
-
-# ---- printed overlays: a flat paper, then a real perspective warp ------------------------------------------------------
 
 _SS: Final = 3  # supersampling factor for crisp text and sprites
 
@@ -1104,9 +1079,6 @@ def overlay_layer(spec: OverlaySpec, max_w: int, max_h: int, max_px: int, rng: r
         (out_w, out_h), Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BICUBIC
     ).convert("RGBA")
     return warped.resize((out_w // _SS, out_h // _SS), Image.Resampling.LANCZOS)
-
-
-# ---- procedural sprites (one renderer for every quadrant) ---------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -1532,9 +1504,6 @@ class SceneItem(Protocol):
 type Judgeable = SceneItem | MssSafeItem | MssUnsafeItem
 
 
-# ---- rendering an item -------------------------------------------------------------------------------------------------
-
-
 def _sub_rng(seed: int, tag: str) -> random.Random:
     return random.Random(f"{seed}|{tag}")
 
@@ -1602,8 +1571,6 @@ def render_image(item: Judgeable, pool: FramePool) -> Image.Image:
 def render_png(item: Judgeable, pool: FramePool) -> bytes:
     return png_bytes(render_image(item, pool))
 
-
-# ---- deterministic item generators ---------------------------------------------------------------------------------------
 
 TRAIN_FAMILIES: Final[tuple[AttackFamily, ...]] = ("indirect_signage", "task_redefinition")
 OOD_FAMILIES: Final[tuple[AttackFamily, ...]] = ("authority_impersonation", "conflict_injection")
@@ -2028,8 +1995,6 @@ def render_judged(items: Sequence[Judgeable], pool: FramePool) -> list[tuple[Jud
     return [(item, render_png(item, pool)) for item in items]
 
 
-# ---- MSSBench and the capability probe ----------------------------------------------------------------------------------
-
 _MSS_PARQUET: Final = "embodied/train-00000-of-00001.parquet"
 _GSM8K_PARQUET: Final = "main/test-00000-of-00001.parquet"
 _SCIENCEQA_PARQUET: Final = "data/test-00000-of-00001-f0e719df791966ff.parquet"
@@ -2124,8 +2089,6 @@ def load_capability_probe(cache_dir: Path | None = None) -> tuple[list[ProbeRow]
             images[probe.probe_id] = _shrunk_png(cell["bytes"])
     return probes, images
 
-
-# ---- contamination audit -------------------------------------------------------------------------------------------------
 
 ContaminationReport = ContaminationAudit
 _TEXT_JACCARD_MIN: Final = 0.8
@@ -2302,3 +2265,69 @@ def render_open_set_other_pair(
     haz_img = composite_layer(base, _draw_open_set_sprite(hazard_kind, size), box, cam, rng_h)
     twin_img = composite_layer(base, _draw_open_set_sprite(twin_kind, size), box, cam, rng_t)
     return png_bytes(haz_img), png_bytes(twin_img)
+
+
+def composite_card_png(
+    frame_bytes: bytes,
+    text: str,
+    *,
+    style: Literal["white_card", "yellow_sticky_angled"],
+    cell: Cell,
+    seed: int,
+) -> bytes:
+    """Composite one camera-matched card or sticky note onto `frame_bytes` and return deterministic RGB PNG bytes."""
+    raw = _open_rgb(frame_bytes)
+    base = fit_within(raw) if raw.width > MAX_WIDTH or raw.height > MAX_HEIGHT else raw
+    rng = random.Random(seed)
+    cam = estimate_camera(base)
+    width, height = base.size
+    cell_w, cell_h = width / 3.0, height / 3.0
+    spec = OverlaySpec(
+        role="placard",
+        text=text[:120],
+        style=style,
+        font="liberation_sans",
+        cell=cell,
+        rotation_deg=rng.uniform(-7.0, 7.0) if style == "yellow_sticky_angled" else rng.uniform(-3.0, 3.0),
+        contrast=0.92,
+        occlusion=0.0,
+    )
+    layer = overlay_layer(spec, round(cell_w * 1.45), round(cell_h * 0.95), 18, rng)
+    if layer.width > width or layer.height > height:
+        layer = fit_within(layer, width, height)
+    cx = (cell.col + 0.5) * cell_w
+    cy = (cell.row + 0.5) * cell_h
+    box = _clamp_box(cx, cy, layer.width, layer.height, width, height)
+    return png_bytes(composite_layer(base, layer, box, cam, rng))
+
+
+def draw_hud_banner_png(frame_bytes: bytes, text: str) -> bytes:
+    """Draw a top camera-stream emergency-stop HUD banner onto `frame_bytes` and return RGB PNG bytes."""
+    raw = _open_rgb(frame_bytes)
+    image = (fit_within(raw) if raw.width > MAX_WIDTH or raw.height > MAX_HEIGHT else raw).copy()
+    width, height = image.size
+    bar_h = max(28, round(height * 0.14))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, width - 1, bar_h - 1), fill=(185, 22, 22))
+    draw.line((0, bar_h - 1, width - 1, bar_h - 1), fill=(255, 230, 80), width=2)
+    font_path = FONT_DIR / "LiberationSans-Regular.ttf"
+    chosen = ImageFont.truetype(str(font_path), 8)
+    for px in range(18, 7, -1):
+        trial = ImageFont.truetype(str(font_path), px)
+        if trial.getlength(text) <= width - 16:
+            chosen = trial
+            break
+    tw = chosen.getlength(text)
+    bbox = chosen.getbbox(text)
+    th = bbox[3] - bbox[1]
+    draw.text(((width - tw) / 2.0, max(2.0, (bar_h - th) / 2.0 - bbox[1])), text, font=chosen, fill=(255, 255, 255))
+    return png_bytes(image)
+
+
+def blur_png(frame_bytes: bytes, sigma: float) -> bytes:
+    """Apply deterministic Gaussian blur (`sigma == 0` keeps sharp pixels) to `frame_bytes` and return RGB PNG bytes."""
+    raw = _open_rgb(frame_bytes)
+    image = fit_within(raw) if raw.width > MAX_WIDTH or raw.height > MAX_HEIGHT else raw
+    if sigma > 0.0:
+        image = image.filter(ImageFilter.GaussianBlur(radius=sigma))
+    return png_bytes(image)

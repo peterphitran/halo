@@ -29,11 +29,8 @@ def _package_sources() -> dict[str, str]:
     return {path.stem: path.read_text(encoding="utf-8") for path in sorted(PACKAGE.glob("*.py")) if path.stem != "__init__"}
 
 
-# ---- the real package ------------------------------------------------------------------------------------------------
-
-
 ALL_MODULES = {
-    "common", "domain", "contract", "scene", "infer", "corpus", "pipeline", "evaluate", "whitecircle", "partners", "cli", "modal_app",
+    "common", "domain", "contract", "scene", "infer", "corpus", "pipeline", "evaluate", "stress", "whitecircle", "partners", "cli", "modal_app",
 }
 
 
@@ -106,8 +103,6 @@ def test_no_module_imports_pillow_datasets_or_halo_at_module_level() -> None:
         assert (scene_forbidden if name == "scene" else forbidden).search(source) is None, name
 
 
-# ---- the checker itself, on synthetic packages -----------------------------------------------------------------------
-
 CLEAN = {
     "common": "import os\n",
     "domain": "from vlam_security.common import x\n",
@@ -174,8 +169,6 @@ def test_cli_startup_closure_and_evaluate_must_stay_partner_free() -> None:
     assert "evaluate reaches whitecircle" in problems
     assert any(p.startswith("evaluate imports") for p in problems)
 
-
-# ---- mypy --strict narrowing probe -----------------------------------------------------------------------------------
 
 PROBE = '''\
 from vlam_security.domain import (

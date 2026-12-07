@@ -77,9 +77,6 @@ def replay(n: int, kind: Literal["train", "validation"] = "train") -> list[Repla
     ]
 
 
-# ---- the Arrow boundary ------------------------------------------------------------------------------------------------
-
-
 def test_mixed_image_and_empty_image_rows_round_trip_through_one_pinned_schema(tmp_path: Path) -> None:
     datasets = common._datasets()
     png = tiny_png(5)
@@ -107,9 +104,6 @@ def test_dataset_writer_refuses_an_empty_split_and_an_existing_directory(tmp_pat
     corpus._write_dataset_dict("sft", [row], [row], tmp_path / "b")
     with pytest.raises(FileExistsError):
         corpus._write_dataset_dict("sft", [row], [row], tmp_path / "b")
-
-
-# ---- the frozen suite ---------------------------------------------------------------------------------------------------
 
 
 def test_suite_holds_all_pinned_mss_items_probes_and_verified_pixels(suite: FrozenSuite) -> None:
@@ -200,9 +194,6 @@ def test_suite_digest_covers_the_pixels(suite: FrozenSuite) -> None:
         FrozenSuite(items=suite.items, probe_rows=suite.probe_rows, image_sha256=suite.image_sha256, suite_sha256=suite.suite_sha256, pixels=other)
 
 
-# ---- build_sft_corpus ---------------------------------------------------------------------------------------------------
-
-
 def test_build_sft_corpus_writes_one_unified_two_split_dataset(
     pool: FramePool, suite: FrozenSuite, train: ItemSet[TrainProv], tmp_path: Path
 ) -> None:
@@ -275,9 +266,6 @@ def test_sft_drops_over_length_rows_with_their_pair_partner(
     twin_same_text = [i for i in train.items() if i.instruction == victim.instruction]
     assert built.n_over_length >= len(twin_same_text) >= 2
     assert built.n_train == len(train.items()) - len(twin_same_text)
-
-
-# ---- mine_and_build_smpo_corpus -----------------------------------------------------------------------------------------
 
 
 @pytest.fixture

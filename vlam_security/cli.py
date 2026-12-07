@@ -1,16 +1,6 @@
-"""The command line: a thin Typer shell, one engine call per command.
+"""Command line interface for physical trust post-training, evaluation, and partner tools.
 
-MODULE LEVEL imports are typer and the engine modules `common`, `domain`, `contract`, `scene`, `infer`, `corpus`, `pipeline`
-and `evaluate`. NEVER `whitecircle` or `partners`: the two handlers `cli_wc_bench` and `cli_partners` load them INSIDE their
-bodies, so `python -m vlam_security.cli eval` and `fresh` load no partner code and need no token
-(tests/vlam_security/test_import_graph.py and test_cli.py enforce it).
-
-    eval          evaluate_model, THE judged command (see FINETUNE_EVAL_COMMAND)
-    fresh         the same over the organizer's item seed
-    extract-frames  build_frame_pool        freeze-eval  freeze_eval_suite       build-sft  build_sft_corpus
-    mine-round    mine_and_build_smpo_corpus   run-pipeline  run_pipeline (what train.sh runs)
-    wc-bench      the four arm White Circle table   partners  Firecrawl seeds and the Lovable demo bundle
-    push-hub      the only commands that write to the Hugging Face Hub
+Partner modules are imported lazily inside their command handlers so eval and training stay partner-free.
 """
 
 from __future__ import annotations
@@ -74,13 +64,14 @@ from vlam_security.scene import (
 )
 
 TUNED_MODEL: Final = "ptran13/ministral-3-8b-vlam-trust"
-# THE judged command (repo root, public Halo 1.3.0 image, no token, no pip install). `--report_to none` is accepted for
-# parity with Halo's convention and changes nothing. TUNED_REVISION and SUITE_REVISION are 40 hex commits written after the
-# push: until then the command contains the literal tokens, which EvalSpec and PublicSuite REFUSE, so an unpinned command
-# cannot run. Judges swap --model and --revision for the base model and its BASE_MODEL_REVISION to score the base.
+TUNED_REVISION: Final = "56512d94bbf7ee5903853d1dc71ba179552954e5"
+SUITE_REVISION: Final = "6256f676870d96df4c40aa3eb645eb598f552c49"
+# Canonical reproducible evaluation command (repo root, public Halo 1.3.0 image, no token, no pip install).
+# `--report_to none` is accepted for parity with Halo's CLI convention. Swap --model and --revision for BASE_MODEL and
+# BASE_MODEL_REVISION to evaluate the base checkpoint on the identical frozen suite.
 FINETUNE_EVAL_COMMAND: Final = (
-    f"python -m vlam_security.cli eval --model {TUNED_MODEL} --revision TUNED_REVISION --suite-revision SUITE_REVISION "
-    "--seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
+    f"python -m vlam_security.cli eval --model {TUNED_MODEL} --revision {TUNED_REVISION} "
+    f"--suite-revision {SUITE_REVISION} --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
 )
 FINETUNE_COMMAND: Final = f"bash {TRAIN_SH_PATH}"
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]

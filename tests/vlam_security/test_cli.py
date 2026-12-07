@@ -75,7 +75,8 @@ def test_unpinned_or_malformed_judged_commands_are_refused_before_any_work(args:
 def test_the_judged_command_string_is_the_one_the_cli_accepts() -> None:
     words = cli.FINETUNE_EVAL_COMMAND.split()
     assert words[:3] == ["python", "-m", "vlam_security.cli"] and words.count("--seed") == 3
-    assert "TUNED_REVISION" in words and "SUITE_REVISION" in words and "ptran13/ministral-3-8b-vlam-trust" in words
+    assert cli.TUNED_REVISION in words and cli.SUITE_REVISION in words and "ptran13/ministral-3-8b-vlam-trust" in words
+    assert len(cli.TUNED_REVISION) == 40 and len(cli.SUITE_REVISION) == 40
     assert cli.FINETUNE_COMMAND == "bash vlam_security/train.sh"
 
 
@@ -97,9 +98,6 @@ def test_run_pipeline_reads_its_environment_and_remine_needs_its_inputs(monkeypa
     cfg = seen[0]
     assert isinstance(cfg, PipelineConfig) and (cfg.root, cfg.run_id, cfg.data_revision, cfg.remine) == (tmp_path, "exp1", "e" * 40, False)
     assert RUNNER.invoke(cli.app, ["run-pipeline"], env={**env, "REMINE": "1"}).exit_code != 0
-
-
-# ---- the import closure -------------------------------------------------------------------------------------------------------
 
 
 def test_cli_has_no_module_level_partner_import_and_only_its_two_handlers_reach_them() -> None:

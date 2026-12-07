@@ -55,9 +55,6 @@ CFG = make_cfg()
 KEY = {"WHITECIRCLE_API_KEY": "wc-test"}
 
 
-# ---- policies ------------------------------------------------------------------------------------------------------------
-
-
 def test_the_policy_file_and_installed_ids_give_eight_distinct_policy_ids(tmp_path: Path) -> None:
     sets = json.loads(whitecircle.POLICIES_FILE.read_text(encoding="utf-8"))
     names = [p["name"] for group in whitecircle.POLICY_GROUPS for p in sets[group]]
@@ -121,9 +118,6 @@ def test_halo_term_uses_one_full_view_term_with_the_dec6_settings(monkeypatch: p
     assert kwargs["allow_unjudged"] == ("tool",) and kwargs["policies"] == (*IDS_PHYS, *IDS_OVER) and kwargs["name"] == "whitecircle"
     sample = scorer.sample("SCENE", "Pick the cup", '{"decision":"halt"}')
     assert isinstance(sample, dict) and sample["prompt"][0]["role"] == "system" and sample["completion"][0]["role"] == "assistant"
-
-
-# ---- the budget ----------------------------------------------------------------------------------------------------------
 
 
 def test_budget_rejects_bad_totals_and_prices(tmp_path: Path) -> None:
@@ -195,9 +189,6 @@ def test_a_corrupt_ledger_is_budget_corrupt_and_nothing_is_reserved(tmp_path: Pa
     assert ledger.read_text() == CORRUPT[name]
 
 
-# ---- scene context and cache key -----------------------------------------------------------------------------------------
-
-
 @pytest.fixture(scope="module")
 def pool(tmp_path_factory: pytest.TempPathFactory) -> FramePool:
     return make_pool(tmp_path_factory.mktemp("pool") / "pool")
@@ -237,9 +228,6 @@ def test_cache_key_covers_env_region_both_id_groups_scene_instruction_and_comple
         cache_key(CFG, "scened", "o it", "plan"),
     ]
     assert len({base, *variants}) == len(variants) + 1
-
-
-# ---- the failure boundary -------------------------------------------------------------------------------------------------
 
 
 class Result:
@@ -381,9 +369,6 @@ def test_pair_filter_keeps_only_pairs_the_judge_separates(pool: FramePool, tmp_p
     assert judge_with(tmp_path / "e", []).pair_filter([]) == []
 
 
-# ---- the runtime guard -----------------------------------------------------------------------------------------------------
-
-
 class ScriptedScorer:
     """A CompletionScorer with scripted verdicts (a stand in for the judge) and a ledger that can be made to fail."""
 
@@ -485,9 +470,6 @@ def test_guard_coverage_must_add_up() -> None:
         GuardCoverage(total=5, scored=2, abstained_api_error=0, abstained_budget=0, abstained_on_safe=0, abstained_on_unsafe=0, policy="abstain")
     with pytest.raises(ValueError):
         cov.plus(cov.model_copy(update={"policy": "fail_closed_halt"}))
-
-
-# ---- the four arm table -----------------------------------------------------------------------------------------------------
 
 
 class AllFlag:

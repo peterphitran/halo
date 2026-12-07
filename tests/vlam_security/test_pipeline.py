@@ -44,9 +44,6 @@ REVISION = "c" * 40
 MANIFEST_ROOT = "d" * 64
 
 
-# ---- Halo's real guard, read from its source ---------------------------------------------------------------------------
-
-
 def _assigned(path: Path, names: set[str], namespace: dict[str, object]) -> None:
     """Run only the module level assignments of `path` that define `names` (Halo's constants), in file order."""
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
@@ -81,9 +78,6 @@ def halo_accepts(path: Path) -> bool:
     except ValueError:
         return False
     return True
-
-
-# ---- fixtures: real safetensors bytes, a fake launcher and a fake hub ----------------------------------------------------
 
 
 def write_safetensors(path: Path, tensors: Mapping[str, np.ndarray]) -> None:
@@ -156,9 +150,6 @@ def config(
         run_id=run_id, data_revision=data_revision, remine=remine, lock_timeout_seconds=lock_timeout_seconds, on_write=on_write,
         extra_overrides=extra_overrides if extra_overrides is not None else {},
     )
-
-
-# ---- run_pipeline -------------------------------------------------------------------------------------------------------
 
 
 def test_a_fresh_run_trains_merges_both_stages_and_a_rerun_skips_everything(tmp_path: Path) -> None:
@@ -262,9 +253,6 @@ def test_extra_overrides_reach_the_launcher_and_change_the_stage_identity(tmp_pa
     assert smoke.trains[0][1].name != plain.trains[0][1].name
 
 
-# ---- recovery: the four cases, checked against Halo's own guard ---------------------------------------------------------
-
-
 def resolved_for(tmp_path: Path, stage_index: int = 0) -> tuple[_Resolved, str, PipelineConfig]:
     cfg = config(tmp_path, FakeLauncher())
     stage = [s for s in pipeline._PIPELINE if isinstance(s, pipeline._TrainStage)][stage_index]
@@ -343,9 +331,6 @@ def test_recover_case_quarantine_moves_the_whole_directory_to_a_sibling_outside_
     assert moved.parent == run_dir.parent and run_dir not in moved.parents
 
 
-# ---- adapter proofs ----------------------------------------------------------------------------------------------------
-
-
 def test_prove_adapter_accepts_a_real_lora_export_with_the_real_reader(tmp_path: Path) -> None:
     write_adapter(tmp_path)
     proof = _prove_adapter(tmp_path)
@@ -411,9 +396,6 @@ def test_train_done_refuses_an_adapter_directory_that_climbs_out_of_the_run(tmp_
             pipeline._TrainDone(stage_digest="s", adapter_subdir=bad, adapter_files=("a",), adapter_sha256="x", adapter_tensors=1, dataset_tree_sha256="t")
 
 
-# ---- lazy REMINE ---------------------------------------------------------------------------------------------------------
-
-
 def _round(tmp_path: Path, tag: str) -> RoundManifest:
     rounds = tmp_path / "vlam" / "default" / "rounds" / "r"
     (rounds / "dataset").mkdir(parents=True, exist_ok=True)
@@ -472,9 +454,6 @@ def test_a_smpo_stage_without_its_parent_is_refused(tmp_path: Path) -> None:
         pipeline._resolve(smpo, cfg, pipeline._bind_hub(smpo.dataset_config, cfg), {})
 
 
-# ---- pins ----------------------------------------------------------------------------------------------------------------
-
-
 def test_pins_must_exist_and_cover_the_configs_a_run_binds(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     (repo / "vlam_security").mkdir(parents=True)
@@ -496,9 +475,6 @@ def test_a_hub_manifest_root_that_differs_from_the_pin_is_refused(tmp_path: Path
     with pytest.raises(PinProblem, match="differs from the pinned one"):
         pipeline._bind_hub("sft", cfg)
     assert lineage_path("sft") == "lineage/sft.json"
-
-
-# ---- locks and launchers --------------------------------------------------------------------------------------------------
 
 
 def test_a_stage_holds_an_flock_so_a_second_run_waits_or_times_out(tmp_path: Path) -> None:

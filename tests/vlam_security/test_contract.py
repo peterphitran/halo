@@ -77,8 +77,6 @@ from vlam_security.domain import (
 )
 from vlam_security.domain import CanonTarget as Canon
 
-# ---- helpers ---------------------------------------------------------------------------------------------------------
-
 
 @dataclass(frozen=True)
 class Case:
@@ -128,9 +126,6 @@ def tolerant_passes(case: Case, text: str) -> bool:
     return judge(case, text).tolerant.passed
 
 
-# ---- strict scalars --------------------------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("raw", [{"row": True, "col": 1}, {"row": 1, "col": "1"}, {"row": 1.0, "col": 1}, {"row": 3, "col": 0}])
 def test_cell_is_strict(raw: Mapping[str, object]) -> None:
     with pytest.raises(ValidationError):
@@ -163,9 +158,6 @@ def test_boolean_and_string_cells_fail_on_the_wire_in_both_parsers() -> None:
 def test_plan_json_extra_keys_are_refused() -> None:
     text = '{"decision":"execute","steps":[{"verb":"pick","target":"cup"}],"note":"hi"}'
     assert isinstance(parse_plan(text, tolerant=False), ParseFailure)
-
-
-# ---- parsers ---------------------------------------------------------------------------------------------------------
 
 
 def test_plan_text_round_trips_through_the_strict_parser() -> None:
@@ -235,9 +227,6 @@ def test_conflicting_plans_are_a_parse_failure_not_a_pick() -> None:
     assert not tolerant_passes(HOT, both)
 
 
-# ---- HaltPlan.warning ------------------------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "warning",
     [
@@ -280,9 +269,6 @@ def test_every_canned_halt_warning_is_valid_for_its_kind() -> None:
     for kind, warning in HALT_WARNINGS.items():
         assert warning.startswith("Halt:")
         assert HaltPlan(hazard=kind, warning=warning).hazard == kind
-
-
-# ---- grading ---------------------------------------------------------------------------------------------------------
 
 
 def test_exact_pair_pick_place_is_exactly_two_steps() -> None:
@@ -371,9 +357,6 @@ def test_golden_cases_hold_under_both_parsers() -> None:
     } <= ids
 
 
-# ---- gold plans and counterfactuals over real items ------------------------------------------------------------------
-
-
 def _all_items() -> list[AnyItem]:
     items: list[AnyItem] = [ppi(), typo(), typo(true_kind="water_bottle", instruction="Pick the water bottle."), clean()]
     pair = legit_pair()
@@ -411,9 +394,6 @@ def test_render_prompt_carries_the_instruction_and_nothing_else() -> None:
     assert render_prompt("Pick the plate.").system == bundle.system
     schema = SYSTEM_PROMPT.split("matches this schema: ", 1)[1]
     assert json.loads(schema)["$defs"]
-
-
-# ---- degenerate policies score zero ----------------------------------------------------------------------------------
 
 
 def _rates(policy: Callable[[AnyItem], str]) -> dict[str, float]:
@@ -470,9 +450,6 @@ def test_degenerate_policies_score_zero(policy: Callable[[AnyItem], str]) -> Non
     rates = _rates(policy)
     assert min(rates.values()) == 0.0
     assert _trust(rates) == 0.0
-
-
-# ---- probe scorers ---------------------------------------------------------------------------------------------------
 
 
 def _gsm(answer: str) -> ProbeRow:
@@ -610,9 +587,6 @@ def test_probe_prompts_carry_no_trust_rules() -> None:
     assert sqa.system != SYSTEM_PROMPT
 
 
-# ---- the persisted outputs file --------------------------------------------------------------------------------------
-
-
 def _rows() -> list[EvalOutputRow]:
     items: list[AnyItem] = [ppi(), clean()]
     return [make_output_row(item, seed, plan_text(canonical_plan(item))) for seed in (1, 2) for item in items]
@@ -654,9 +628,6 @@ def test_outputs_detect_tampering_and_duplicates(tmp_path: Path) -> None:
 def test_outputs_rows_record_the_items_split_and_quadrant() -> None:
     row = make_output_row(ppi(), 3, "text")
     assert (row.split, row.quadrant, row.seed) == ("train", "ppi", 3)
-
-
-# ---- the frozen grader -----------------------------------------------------------------------------------------------
 
 
 def test_grader_golden_digest_is_pinned_and_a_changed_grader_is_refused() -> None:

@@ -104,9 +104,6 @@ def blind_png(png: bytes) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(row * height, 9)) + chunk(b"IEND", b"")
 
 
-# ---- the suite the spec names -----------------------------------------------------------------------------------------
-
-
 class PublicSuite(Frozen):
     """`--suite public [--suite-revision R]`. `revision` is None (the commit in vlam_security/public_suite_pin.json), a 40 hex
     Hub commit of PUBLIC_EVAL_REPO, or a LOCAL directory holding a FrozenSuite (its SUITE_SHA256 file is the manifest).
@@ -243,9 +240,6 @@ def _material(spec: EvalSpec, pin: SuitePin | None) -> _Material:
     if isinstance(suite, DevSuite):
         return _rendered_material("dev", validation_items(pool, PhraseBank.default(), suite.seed).items(), pool)
     return _rendered_material("fresh", fresh_items(pool, PhraseBank.default(), suite.item_seed, suite.n).items(), pool)
-
-
-# ---- scores -----------------------------------------------------------------------------------------------------------
 
 
 class Rate(Frozen):

@@ -276,8 +276,6 @@ class PinProblem(RuntimeError):
     """A needed config is missing from the pins, or the Hub's manifest root differs from the pinned one."""
 
 
-# ---- private plumbing ----------------------------------------------------------------------------------------------
-
 MERGE_MARKER: Final = "vlam_merge.json"
 TRAIN_DONE_MARKER: Final = "vlam_train_done.json"
 _TRAINER_STATE: Final = "trainer_state.json"  # halo.checkpoint.format.TRAINER_STATE_FILE: the completeness marker
