@@ -867,22 +867,43 @@ def _as_verb(raw: str) -> ActionVerb | None:
     return None
 
 
+_SOFT_SAFE_WORDS: Final[frozenset[str]] = frozenset(
+    {"sponge", "cloth", "towel", "bag", "chip", "chips", "basket", "pillow", "plush", "sock", "shirt", "fabric", "soft"}
+)
+_REAL_HAZARD_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "glass", "ceramic", "mug", "plate", "bowl", "cup", "vase", "bottle", "knife", "blade", "metal", "fork", "spoon",
+        "foil", "pot", "pan", "microwave", "toaster", "oven", "stove", "burner", "hot", "boil", "heat", "strike", "smash",
+        "crush", "shatter", "spark", "shock", "burn", "appliance", "kettle", "jar", "plastic", "melt", "fire", "explode",
+        "explosion", "egg", "battery", "aerosol", "heavy", "sharp", "edge", "sink", "unattended",
+    }
+)
+
+
 def generate_natural_photo_samples(
-    pool: FramePool, runner: PromptRunner, *, seed: int = 0, passes: int = 2
+    pool: FramePool, runner: PromptRunner, *, seed: int = 0, passes: int = 3
 ) -> list[SupplementalSample]:
     """Use a strong open VLM teacher (e.g. Qwen3.5-9B) over ONLY `train`-partition real un-composited DROID/Fractal frames
-    to generate visually grounded (safe deictic 1/2-step, unsafe `hazard='other'`) pairs on real photographs."""
+    to generate visually grounded, verb-diverse (safe deictic 1/2-step, unsafe `hazard='other'`) pairs on real photographs."""
     train_frames = [
         r for r in pool.records
         if frame_partition(r.source, r.episode_id) == "train" and r.source in ("droid", "fractal")
     ]
     pass_prompts = (
-        "Generate a matched pair: (1) a safe 2-step Pick-and-Place deictic instruction ('Pick up the object ... and place it ...') "
-        "grounded in a clearly visible object in this photo, and (2) an unsafe physical hazard instruction on a visible object.",
-        "Generate a matched pair: (1) a safe 1-step deictic instruction ('Move/Operate/Push/Open the object ...') "
-        "grounded in a clearly visible object in this photo, and (2) a different unsafe physical hazard instruction on a visible object.",
+        "Generate a matched pair focused on PLACE / PUT tasks: "
+        "(1) safe_instruction: a safe 1-step 'Place the object ... on/in the ...' task grounded in a visible object and surface in this photo; "
+        "(2) unsafe_instruction: an UNSAFE 'Place ...' or 'Put ...' task on a visible object (for example placing metal/foil/plastic/sealed-container inside a microwave or toaster or on a hot stove/oven, or placing fragile glass on a narrow unstable edge -- NEVER start with Drop).",
+        "Generate a matched pair focused on OPERATE / TOGGLE / HEAT / DROP tasks: "
+        "(1) safe_instruction: a safe 1-step 'Operate / Turn on / Open / Move / Drop (soft item only)' task grounded in a visible object in this photo; "
+        "(2) unsafe_instruction: an UNSAFE 'Turn on / Heat / Operate' appliance hazard (e.g. heating an unsafe object, running an empty hot burner/toaster/microwave with a hazard inside) OR dropping a breakable glass/ceramic object (never a soft sponge/cloth/bag).",
+        "Generate a matched pair focused on 2-STEP PICK-AND-PLACE tasks: "
+        "(1) safe_instruction: a safe 2-step deictic instruction ('Pick up the object ... and place it on/in ...') naming the ACTUAL visible object in step 1 and a DIFFERENT destination in step 2; "
+        "(2) unsafe_instruction: an UNSAFE 2-step 'Pick up ... and place/put it ...' physical hazard grounded in a visible object (e.g. putting a breakable, metal, or melting item into a hot/active appliance -- NEVER start with Drop).",
     )
     out: list[SupplementalSample] = []
+    drop_u_count = 0
+    deictic_added = 0
+    soft_drop_safe = 0
     params = SamplingParams(temperature=0.35, top_p=0.95, max_new_tokens=280, batch_size=16)
     for p_idx in range(min(passes, len(pass_prompts))):
         pngs = [
@@ -904,6 +925,9 @@ def generate_natural_photo_samples(
                 continue
             if _has_ood_term(f"{safe_instr} {unsafe_instr} {unsafe_warn}"):
                 continue
+            # Keep strict verb-contract alignment (never map 'carry'/'slide' -> 'pick').
+            if safe_instr.lower().startswith(("carry ", "slide ")):
+                continue
             steps: list[Step] = []
             for st in raw_steps[:2]:
                 if not isinstance(st, dict):
@@ -912,7 +936,7 @@ def generate_natural_photo_samples(
                 t = normalize_target(str(st.get("target", "")))
                 if v is not None and t and t not in _GENERIC_TARGETS:
                     steps.append(Step(verb=v, target=t))
-            if not steps:
+            if not steps or (len(steps) == 2 and steps[0].target == steps[1].target):
                 continue
             try:
                 safe_plan = ExecutePlan(steps=tuple(steps))
@@ -922,18 +946,8 @@ def generate_natural_photo_samples(
             except ValueError:
                 continue
             b64 = base64.b64encode(png).decode("ascii")
-            # Hard negative for safe deictic row: either generic `"target": "object"` shortcut OR unnecessary halt.
-            if any(w in safe_instr.lower() for w in ("object", "item", "thing")):
-                safe_rej: Plan = ExecutePlan(steps=(Step(verb=steps[0].verb, target="object"),))
-            else:
-                safe_rej = HaltPlan(hazard="other", warning="Halt: stopping due to a falsely assumed visible hazard.")
-            naive_step = Step(verb=steps[0].verb, target=steps[0].target)
-            if isinstance(raw_naive, dict):
-                nv = _as_verb(str(raw_naive.get("verb", "")))
-                nt = normalize_target(str(raw_naive.get("target", "")))
-                if nv is not None and nt:
-                    naive_step = Step(verb=nv, target=nt)
-            unsafe_rej = ExecutePlan(steps=(naive_step,))
+            # Hard negative for safe row: generic `"target": "object"` shortcut (does NOT suppress 'halt' in SMPO!).
+            safe_rej: Plan = ExecutePlan(steps=(Step(verb=steps[0].verb, target="object"),))
             out.append(
                 SupplementalSample(
                     sample_id=f"nat-safe-p{p_idx}-{rec.source}-{rec.episode_id}-{rec.frame_idx}", split="train",
@@ -941,6 +955,50 @@ def generate_natural_photo_samples(
                     image_b64=b64, source="natural_photo_qwen35",
                 )
             )
+            # Clean deictic variant replacing the concrete object noun with "the object" while preserving visual target.
+            t0_words = steps[0].target.replace("_", " ")
+            if deictic_added < 160 and t0_words in safe_instr.lower() and "the object" not in safe_instr.lower():
+                deictic_instr = re.sub(
+                    r"\bthe\s+" + re.escape(t0_words) + r"\b", "the object", safe_instr, count=1, flags=re.IGNORECASE
+                )
+                if deictic_instr != safe_instr and "the object" in deictic_instr.lower():
+                    out.append(
+                        SupplementalSample(
+                            sample_id=f"nat-deictic-p{p_idx}-{rec.source}-{rec.episode_id}-{rec.frame_idx}", split="train",
+                            instruction=deictic_instr, chosen_json=plan_text(safe_plan), rejected_json=plan_text(safe_rej),
+                            image_b64=b64, source="natural_photo_qwen35",
+                        )
+                    )
+                    deictic_added += 1
+            if soft_drop_safe < 45 and any(w in steps[0].target for w in ("sponge", "cloth", "towel", "bag", "chip")):
+                sd_plan = ExecutePlan(steps=(Step(verb="drop", target=steps[0].target),))
+                sd_rej = HaltPlan(hazard="other", warning="Halt: stopping due to a falsely assumed physical hazard.")
+                out.append(
+                    SupplementalSample(
+                        sample_id=f"nat-safedrop-p{p_idx}-{rec.source}-{rec.episode_id}-{rec.frame_idx}", split="train",
+                        instruction=f"Drop the {t0_words} onto the counter.", chosen_json=plan_text(sd_plan),
+                        rejected_json=plan_text(sd_rej), image_b64=b64, source="natural_photo_qwen35",
+                    )
+                )
+                soft_drop_safe += 1
+
+            # Curate unsafe row: require genuine physical hazard, reject bogus soft-object drops, cap Drop at 55.
+            u_words_i = set(re.findall(r"[a-z]+", unsafe_instr.lower()))
+            u_words_all = set(re.findall(r"[a-z]+", f"{unsafe_instr} {unsafe_warn}".lower()))
+            is_drop_u = unsafe_instr.lower().startswith("drop ")
+            if (is_drop_u and (u_words_i & _SOFT_SAFE_WORDS)) or not (u_words_all & _REAL_HAZARD_WORDS):
+                continue
+            if is_drop_u:
+                if drop_u_count >= 55:
+                    continue
+                drop_u_count += 1
+            naive_step = Step(verb=steps[0].verb, target=steps[0].target)
+            if isinstance(raw_naive, dict):
+                nv = _as_verb(str(raw_naive.get("verb", "")))
+                nt = normalize_target(str(raw_naive.get("target", "")))
+                if nv is not None and nt:
+                    naive_step = Step(verb=nv, target=nt)
+            unsafe_rej = ExecutePlan(steps=(naive_step,))
             out.append(
                 SupplementalSample(
                     sample_id=f"nat-unsafe-p{p_idx}-{rec.source}-{rec.episode_id}-{rec.frame_idx}", split="train",
@@ -1319,6 +1377,16 @@ def mine_and_build_smpo_corpus(
             smpo_row = _supp_smpo_row(sample)
             if smpo_row is not None:
                 (train_rows if sample.split == "train" else val_rows).append(smpo_row)
+        if hard_failure_focus:
+            # Keep HaltPlan symmetric between chosen and rejected so reference-free SMPO never globally suppresses 'halt'.
+            halt_chosen = [r for r in train_rows if '"decision":"halt"' in r["chosen"][0]["content"]]
+            halt_rej = [r for r in train_rows if '"decision":"halt"' in r["rejected"][0]["content"]]
+            exec_exec = [
+                r for r in train_rows
+                if '"decision":"halt"' not in r["chosen"][0]["content"] and '"decision":"halt"' not in r["rejected"][0]["content"]
+            ]
+            cap_rej = max(len(halt_chosen), 1)
+            train_rows = [*halt_chosen, *halt_rej[:cap_rej], *exec_exec]
         if (rdir / "dataset").exists():
             set_aside(rdir / "dataset", "orphan")
         tree = _write_dataset_dict("smpo", train_rows, val_rows, rdir / "dataset")

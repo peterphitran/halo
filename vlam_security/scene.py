@@ -7,6 +7,7 @@ numpy. `av` (video decoding) and `pyarrow` (parquet) are loaded lazily by the of
 from __future__ import annotations
 
 import hashlib
+import http.client
 import importlib
 import io
 import json
@@ -155,8 +156,8 @@ def _http_get(url: str, *, attempts: int = 3) -> bytes:
             if exc.code == 404:
                 raise FileNotFoundError(url) from exc
             time.sleep(1.0 + attempt)
-        except (urllib.error.URLError, TimeoutError, ConnectionError):
-            break
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError):
+            time.sleep(1.0 + attempt)
     curl = shutil.which("curl")
     if curl is None:
         raise OSError(f"could not fetch {url}")

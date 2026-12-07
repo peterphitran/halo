@@ -4,12 +4,12 @@ model_name_or_path: /tmp/vlam/default/checkpoints/sft-ministral3-8b-merged
 beta: 1.0
 target_margin: 0.4
 initial_margin: 0.2
-chosen_sft_ratio: 0.5
+chosen_sft_ratio: 0.75
 loss_type: smooth_lower_bound
 lora_r: 16
 lora_alpha: 32
 num_train_epochs: 1
-learning_rate: 1.0e-05
+learning_rate: 5.0e-06
 warmup_steps: 20
 max_prompt_length: 1536
 generate_eval_examples: false
