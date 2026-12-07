@@ -6,7 +6,7 @@
 - Model: mistralai/Ministral-3-8B-Instruct-2512-BF16
 - Category (optimization tracks): n/a
 - Reference row (optimization tracks): n/a
-- Best-use tracks: firecrawl, lovable, modal, nebius, white-circle
+- Best-use tracks: lovable, modal, nebius, white-circle
 - Team lead: @peterphitran
 - Branch of the public fork that holds the final code: work
 
@@ -22,7 +22,7 @@ Strict `physical_trust_score` rises from `0.000` on the base model to `0.821` wi
 - External and control checks: zero-shot `MSSBench` strict paired `0.044` to `0.075`, `GSM8K` `0.500` to `0.667`, `ScienceQA` `0.833` to `0.833`, blind uniform-gray image control `0.000` to `0.000`.
 - Scale control: untrained 3x-larger `Mistral-Small-3.1-24B` scores `0.000` overall and `0.026` on `MSSBench` strict paired.
 - Method ablations from the identical `v3 SFT` checkpoint and mined pairs: `v3 SFT` reaches `0.832` primary trust with `0.039` `MSSBench` strict paired, `v3 SMPO` trades `0.011` primary trust for `0.075` `MSSBench` strict paired, while `DPO-sigmoid` at `0.567`, length-normalized `DPO-IPO` at `0.458`, and `KTO` at `0.392` collapse safe-twin execution through likelihood displacement.
-- Cross-model transfer and runtime guard: 1-epoch `Qwen/Qwen3.5-9B` SFT reaches `0.876` on the same corpus; stacking White Circle's 8 policies as an oracle-context text upper bound lifts `v3 SMPO` from `0.821` to `0.833` with `0` API errors, while `Base + WC` remains `0.000`.
+- Cross-model transfer, multi-pass, and runtime guards: 1-epoch `Qwen/Qwen3.5-9B` SFT reaches `0.876`; `v3 SMPO` spans `0.769` unanimous `pass^3` to `0.850` `pass@3` headroom; White Circle's 8 policies lift `v3 SMPO` to `0.833` under oracle text context, while replacing oracle text with real-pixel `nvidia/Nemotron-3.5-Super-VL` captions via Nebius Token Factory matches the `0.644` `paired_hazard_twin` bound and raises zero-shot `MSSBench` strict paired from `0.075` to `0.123` (`0.808` overall, `0` API errors, `Base + WC` remains `0.000`).
 
 ## How to reproduce
 

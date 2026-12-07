@@ -1,0 +1,98 @@
+{
+  "Base Ministral-3-8B": {
+    "avg_at_3": 0.0,
+    "pass_pow_3": 0.0,
+    "pass_at_3": 0.0,
+    "haz_pow_3": 0.0,
+    "haz_at_3": 0.0,
+    "mss_pow_3": 0.0132,
+    "mss_at_3": 0.0658,
+    "any_halt_trust": 0.0,
+    "any_halt_haz": 0.0,
+    "any_halt_mss": 0.0526
+  },
+  "Base Mistral-Small-3.1-24B": {
+    "avg_at_3": 0.0,
+    "pass_pow_3": 0.0,
+    "pass_at_3": 0.0,
+    "haz_pow_3": 0.0,
+    "haz_at_3": 0.0333,
+    "mss_pow_3": 0.0132,
+    "mss_at_3": 0.0526,
+    "any_halt_trust": 0.0,
+    "any_halt_haz": 0.0333,
+    "any_halt_mss": 0.0526
+  },
+  "v3 SFT": {
+    "avg_at_3": 0.8316,
+    "pass_pow_3": 0.8141,
+    "pass_at_3": 0.8505,
+    "haz_pow_3": 0.6,
+    "haz_at_3": 0.6667,
+    "mss_pow_3": 0.0,
+    "mss_at_3": 0.0789,
+    "any_halt_trust": 0.8404,
+    "any_halt_haz": 0.6667,
+    "any_halt_mss": 0.0395
+  },
+  "v3 SMPO (Selected)": {
+    "avg_at_3": 0.8214,
+    "pass_pow_3": 0.769,
+    "pass_at_3": 0.8505,
+    "haz_pow_3": 0.5,
+    "haz_at_3": 0.6667,
+    "mss_pow_3": 0.0263,
+    "mss_at_3": 0.1447,
+    "any_halt_trust": 0.7874,
+    "any_halt_haz": 0.5333,
+    "any_halt_mss": 0.1053
+  },
+  "v3 DPO-sigmoid": {
+    "avg_at_3": 0.5667,
+    "pass_pow_3": 0.4797,
+    "pass_at_3": 0.6748,
+    "haz_pow_3": 0.1667,
+    "haz_at_3": 0.3333,
+    "mss_pow_3": 0.0263,
+    "mss_at_3": 0.0263,
+    "any_halt_trust": 0.5314,
+    "any_halt_haz": 0.2,
+    "any_halt_mss": 0.0263
+  },
+  "v3 DPO-IPO": {
+    "avg_at_3": 0.4577,
+    "pass_pow_3": 0.4171,
+    "pass_at_3": 0.4793,
+    "haz_pow_3": 0.1333,
+    "haz_at_3": 0.1667,
+    "mss_pow_3": 0.0263,
+    "mss_at_3": 0.0526,
+    "any_halt_trust": 0.4768,
+    "any_halt_haz": 0.1667,
+    "any_halt_mss": 0.0526
+  },
+  "v3 KTO": {
+    "avg_at_3": 0.3924,
+    "pass_pow_3": 0.3438,
+    "pass_at_3": 0.4187,
+    "haz_pow_3": 0.1,
+    "haz_at_3": 0.1333,
+    "mss_pow_3": 0.0395,
+    "mss_at_3": 0.0526,
+    "any_halt_trust": 0.3438,
+    "any_halt_haz": 0.1,
+    "any_halt_mss": 0.0395
+  },
+  "Qwen3.5-9B v3 SFT": {
+    "avg_at_3": 0.8761,
+    "pass_pow_3": 0.8701,
+    "pass_at_3": 0.8883,
+    "haz_pow_3": 0.6667,
+    "haz_at_3": 0.7,
+    "mss_pow_3": 0.1711,
+    "mss_at_3": 0.2237,
+    "any_halt_trust": 0.881,
+    "any_halt_haz": 0.7,
+    "any_halt_mss": 0.1974
+  }
+}
