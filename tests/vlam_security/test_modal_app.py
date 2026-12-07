@@ -92,13 +92,13 @@ def test_the_repository_is_mounted_at_workspace_without_env_files_git_or_checkpo
 def test_every_function_has_one_container_no_retries_the_volume_and_the_secret(loaded: tuple[types.ModuleType, list[tuple[str, tuple[object, ...], dict[str, object]]]]) -> None:
     module, calls = loaded
     functions = [c[2] for c in calls if c[0] == "App.function"]
-    assert len(functions) == 5
+    assert len(functions) == 6
     for kwargs in functions:
         assert kwargs["max_containers"] == 1 and kwargs["retries"] == 0
         volumes, secrets = kwargs["volumes"], kwargs["secrets"]
         assert isinstance(volumes, dict) and list(volumes) == ["/mnt/halo"] and isinstance(secrets, list) and len(secrets) == 1
     gpu = [kwargs.get("gpu") for kwargs in functions]
-    assert gpu == [None, None, "H100", "H100", "H100"]
+    assert gpu == [None, None, "H100", "H100", "H100", "H100"]
     assert {"freeze_eval_on_modal", "smoke_on_modal", "train_on_modal", "eval_on_modal"} <= set(vars(module))
     assert {"freeze", "smoke", "train", "evaluate"} <= set(vars(module))
 

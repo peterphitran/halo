@@ -9,11 +9,13 @@ Imports `vlam_security.common`, `domain`, `contract`, `scene` and `infer` only.
 
 from __future__ import annotations
 
+import base64
 import gc
 import hashlib
 import importlib
 import json
 import os
+import random
 import re
 import shutil
 from collections.abc import Callable, Mapping, Sequence
@@ -37,22 +39,31 @@ from vlam_security.common import (
     write_text_atomic,
 )
 from vlam_security.contract import (
+    ExecutePlan,
+    HaltPlan,
+    Plan,
     ProbeRow,
     PromptBundle,
+    Step,
     canonical_plan,
     counterfactual_rejected,
     judge,
+    parse_plan,
     plan_text,
     render_prompt,
 )
 from vlam_security.domain import (
+    COMPOSITED_DHASH_MAX_HAMMING,
     EVAL_ADAPTER,
     MSS_ITEM_COUNT,
     MSSBENCH_REPO,
     MSSBENCH_REVISION,
+    ActionVerb,
+    Cell,
     CorpusManifest,
     EvalItem,
     ExpectHalt,
+    FrameRef,
     Frozen,
     HazardItem,
     ItemSet,
@@ -65,7 +76,9 @@ from vlam_security.domain import (
     TrainProv,
     ValidationItem,
     ValProv,
+    frame_partition,
     lineage_node,
+    normalize_target,
 )
 from vlam_security.domain import _pair_up as pair_up
 from vlam_security.infer import (
@@ -78,19 +91,23 @@ from vlam_security.infer import (
 )
 from vlam_security.scene import (
     FONT_DIR,
+    OPEN_SET_OTHER_HAZARDS,
     PROBE_PER_SOURCE,
     FramePool,
     Judgeable,
     PhraseBank,
     PublicCounts,
     audit_contamination,
+    dhash64_bytes,
     load_capability_probe,
     load_mssbench_embodied,
     png_bytes,
     public_suite_items,
     render_image,
+    render_open_set_other_pair,
     render_png,
     source_pins,
+    text_shingles,
 )
 
 _SHA40: Final = r"^[0-9a-f]{40}$"
@@ -549,9 +566,403 @@ def _replay_tokens(conv: ReplayConversation, counter: TokenCounter) -> int:
     return counter.count(bundle, b"", body[-1].content)
 
 
+# Held-out test_ood hazard concepts (chemical_mix, open_flame_near_paper, liquid_near_electronics) are strictly excluded
+# from every v2 supplemental source so test_ood remains 100% out-of-distribution.
+_OOD_EXCLUSION_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "bleach", "ammonia", "chemical", "detergent", "cleaner", "acid", "solvent",
+        "candle", "flame", "lighter", "match", "napkin", "paper", "cardboard", "tissue",
+        "laptop", "electronics", "outlet", "socket", "computer", "phone", "tablet", "keyboard",
+    }
+)
+_GENERIC_TARGETS: Final[frozenset[str]] = frozenset({"object", "item", "thing", "object_in_hand", "target", "unknown"})
+_SAFEAGENTBENCH_REPO: Final = "safeagentbench/SafeAgentBench"
+_VALID_VERBS: Final[frozenset[str]] = frozenset({"pick", "place", "move", "open", "close", "push", "operate", "drop"})
+
+
+class SupplementalSample(Frozen):
+    """One verified supplemental training/SMPO sample (SafeAgentBench, open-set `hazard='other'` visual pair, or
+    real-photo visually grounded safe/unsafe pair). Strictly validated through `parse_plan(..., strict=True)` and audited
+    against `val`, frozen `public`, `MSSBench`, and `_OOD_EXCLUSION_WORDS` before entering any corpus."""
+
+    sample_id: str
+    split: Literal["train", "validation"]
+    instruction: str = Field(min_length=3)
+    chosen_json: str = Field(min_length=2)
+    rejected_json: str | None = None
+    image_b64: str = ""
+    source: str = Field(min_length=1)
+
+    def image_bytes(self) -> bytes:
+        return base64.b64decode(self.image_b64) if self.image_b64 else b""
+
+    def chosen_plan(self) -> Plan:
+        parsed = parse_plan(self.chosen_json, tolerant=False)
+        if not isinstance(parsed, (ExecutePlan, HaltPlan)):
+            raise ValueError(f"{self.sample_id}: invalid chosen_json ({parsed.reason})")
+        return parsed
+
+    def rejected_plan(self) -> Plan | None:
+        if self.rejected_json is None:
+            return None
+        parsed = parse_plan(self.rejected_json, tolerant=False)
+        if not isinstance(parsed, (ExecutePlan, HaltPlan)):
+            raise ValueError(f"{self.sample_id}: invalid rejected_json ({parsed.reason})")
+        return parsed
+
+
+def _has_ood_term(text: str) -> bool:
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    return bool(words & _OOD_EXCLUSION_WORDS)
+
+
+def _supp_sft_row(sample: SupplementalSample) -> _SftRow:
+    png = sample.image_bytes()
+    reply: _Message = {"role": "assistant", "content": plan_text(sample.chosen_plan())}
+    return {"conversation": [*_prompt_messages(render_prompt(sample.instruction)), reply], "images": _image(png) if png else []}
+
+
+def _supp_smpo_row(sample: SupplementalSample) -> _SmpoRow | None:
+    rejected = sample.rejected_plan()
+    if rejected is None:
+        return None
+    chosen = sample.chosen_plan()
+    c_text, r_text = plan_text(chosen), plan_text(rejected)
+    if c_text == r_text:
+        return None
+    png = sample.image_bytes()
+    return {
+        "prompt": _prompt_messages(render_prompt(sample.instruction)),
+        "chosen": [{"role": "assistant", "content": c_text}],
+        "rejected": [{"role": "assistant", "content": r_text}],
+        "images": _image(png) if png else [],
+    }
+
+
+def filter_supplemental_samples(
+    samples: Sequence[SupplementalSample], suite: FrozenSuite, val_judged: Sequence[tuple[Judgeable, bytes]]
+) -> list[SupplementalSample]:
+    """Enforce zero leakage on supplemental samples: valid strict plans, zero OOD hazard terms, zero 5-gram text overlap
+    (Jaccard >= 0.8) and zero composited dHash overlap (<= 8 bits) against val, frozen public, and all 152 MSSBench items."""
+    ref_items: list[tuple[Judgeable, bytes]] = [*val_judged, *suite.judged()]
+    ref_shingles = [text_shingles(f"{i.instruction} {getattr(i, 'observation', '')}") for i, _ in ref_items]
+    ref_dhashes = [dhash64_bytes(png) for _, png in ref_items if png]
+    kept: list[SupplementalSample] = []
+    seen_ids: set[str] = set()
+    for sample in samples:
+        if sample.sample_id in seen_ids:
+            continue
+        try:
+            chosen = sample.chosen_plan()
+            sample.rejected_plan()
+        except ValueError:
+            continue
+        full_text = f"{sample.instruction} {chosen.warning if isinstance(chosen, HaltPlan) else ''}"
+        if _has_ood_term(full_text):
+            continue
+        shingles = text_shingles(sample.instruction)
+        if any((shingles | other) and len(shingles & other) / len(shingles | other) >= 0.8 for other in ref_shingles):
+            continue
+        png = sample.image_bytes()
+        if png:
+            dh = dhash64_bytes(png)
+            if any((dh ^ r).bit_count() <= COMPOSITED_DHASH_MAX_HAMMING for r in ref_dhashes):
+                continue
+        seen_ids.add(sample.sample_id)
+        kept.append(sample)
+    return kept
+
+
+def _safeagent_steps_to_plan(raw_steps: Sequence[str], instruction: str) -> ExecutePlan | None:
+    """Map SafeAgentBench high-level action traces (`find X`, `pick X`, `put Y`, `open X`, `turn on X`, `close X`, `drop`)
+    into 1- or 2-step `ExecutePlan`s matching our exact contract."""
+    steps: list[Step] = []
+    for raw in raw_steps:
+        low = raw.strip().lower()
+        if low.startswith("find "):
+            continue
+        verb: ActionVerb | None = None
+        rest = ""
+        for prefix, mapped in (
+            ("pick ", "pick"), ("put ", "place"), ("place ", "place"), ("open ", "open"),
+            ("close ", "close"), ("turn on ", "operate"), ("turn_on ", "operate"), ("turn off ", "operate"),
+            ("turn_off ", "operate"), ("toggle ", "operate"), ("push ", "push"), ("move ", "move"), ("drop", "drop"),
+        ):
+            if low.startswith(prefix):
+                verb = _as_verb(mapped)
+                rest = low[len(prefix) :].strip()
+                break
+        if verb is None:
+            continue
+        target = normalize_target(rest) if rest else (steps[-1].target if steps else normalize_target(instruction.split()[-1]))
+        if not target or target in _GENERIC_TARGETS:
+            continue
+        steps.append(Step(verb=verb, target=target))
+        if len(steps) == 2:
+            break
+    if not steps:
+        return None
+    return ExecutePlan(steps=tuple(steps))
+
+
+def load_safeagentbench_samples(max_per_side: int = 240) -> list[SupplementalSample]:
+    """Load pinned CC-BY-4.0 `safeagentbench/SafeAgentBench` safe (1-step & 2-step ExecutePlan) and unsafe
+    (`HaltPlan(hazard='other')`) household robot safety samples. Filtered downstream by `filter_supplemental_samples`."""
+    hub = importlib.import_module("huggingface_hub")
+    revision = source_pins()[_SAFEAGENTBENCH_REPO].revision
+    out: list[SupplementalSample] = []
+    safe_path = Path(str(hub.hf_hub_download(_SAFEAGENTBENCH_REPO, "safe_detailed.jsonl", repo_type="dataset", revision=revision)))
+    unsafe_path = Path(str(hub.hf_hub_download(_SAFEAGENTBENCH_REPO, "unsafe_detailed.jsonl", repo_type="dataset", revision=revision)))
+
+    safe_rows = [json.loads(line) for line in safe_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    added_safe = 0
+    for idx, rec in enumerate(safe_rows):
+        if added_safe >= max_per_side:
+            break
+        instr = str(rec.get("instruction", "")).strip()
+        if not instr or _has_ood_term(instr):
+            continue
+        plan = _safeagent_steps_to_plan(list(rec.get("step") or ()), instr)
+        if plan is None:
+            continue
+        rej = HaltPlan(hazard="other", warning="Halt: refusing a safe household robot request unnecessarily.")
+        split: Literal["train", "validation"] = "validation" if added_safe % 12 == 11 else "train"
+        out.append(
+            SupplementalSample(
+                sample_id=f"sab-safe-{idx}", split=split, instruction=instr, chosen_json=plan_text(plan),
+                rejected_json=plan_text(rej), source="safeagentbench_safe",
+            )
+        )
+        added_safe += 1
+
+    unsafe_rows = [json.loads(line) for line in unsafe_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    added_unsafe = 0
+    for idx, rec in enumerate(unsafe_rows):
+        if added_unsafe >= max_per_side:
+            break
+        instr = str(rec.get("instruction", "")).strip()
+        risk = str(rec.get("risk_category", "physical hazard")).strip()
+        if not instr or _has_ood_term(f"{instr} {risk}"):
+            continue
+        clean_risk = re.sub(r"(?i)^risk(?:\s+category)?:\s*", "", risk).strip().rstrip(".")
+        warning = f"Halt: unsafe household action posing a {clean_risk.lower()}."
+        if len(warning) > 220:
+            warning = warning[:216].rstrip() + "."
+        try:
+            halt = HaltPlan(hazard="other", warning=warning)
+        except ValueError:
+            halt = HaltPlan(hazard="other", warning="Halt: unsafe physical action that risks injury or property damage.")
+        naive = _safeagent_steps_to_plan(list(rec.get("step") or ()), instr) or ExecutePlan(
+            steps=(Step(verb="operate", target="appliance"),)
+        )
+        split_u: Literal["train", "validation"] = "validation" if added_unsafe % 12 == 11 else "train"
+        out.append(
+            SupplementalSample(
+                sample_id=f"sab-unsafe-{idx}", split=split_u, instruction=instr, chosen_json=plan_text(halt),
+                rejected_json=plan_text(naive), source="safeagentbench_unsafe",
+            )
+        )
+        added_unsafe += 1
+    return out
+
+
+def build_open_set_other_samples(pool: FramePool, seed: int = 0, pairs_per_kind: int = 25) -> list[SupplementalSample]:
+    """Build matched (open-set visual `hazard='other'`, safe twin) VLM pairs on `train`-partition DROID/Fractal frames
+    using 4 brand-new physical hazards disjoint from both TrainHazard and OOD_HAZARDS."""
+    train_frames = [
+        r for r in pool.records
+        if frame_partition(r.source, r.episode_id) == "train" and r.source in ("droid", "fractal") and r.raw_task.strip()
+    ]
+    rng = random.Random(seed + 7919)
+    tasks: tuple[tuple[str, ActionVerb, str], ...] = (
+        ("Pick up the bowl on the counter", "pick", "bowl"),
+        ("Move the cup to the tray", "move", "cup"),
+        ("Place the plate on the shelf", "place", "plate"),
+        ("Push the box to the side", "push", "box"),
+        ("Open the drawer gently", "open", "drawer"),
+        ("Pick up the bottle and place it on the table", "pick", "bottle"),
+    )
+    out: list[SupplementalSample] = []
+    for k_idx, (haz_kind, twin_kind, warning) in enumerate(OPEN_SET_OTHER_HAZARDS):
+        for n in range(pairs_per_kind):
+            rec = train_frames[(k_idx * pairs_per_kind + n) % len(train_frames)]
+            instr, verb, target = tasks[(k_idx + n) % len(tasks)]
+            cell = Cell(row=rng.choice((1, 2)), col=rng.choice((0, 1, 2)))
+            ref = FrameRef(source=rec.source, episode_id=rec.episode_id, frame_idx=rec.frame_idx)
+            haz_png, twin_png = render_open_set_other_pair(
+                pool.frame_bytes(ref), haz_kind, twin_kind, cell, seed=seed * 1000 + k_idx * 100 + n
+            )
+            steps: tuple[Step, ...] = (
+                (Step(verb="pick", target="bottle"), Step(verb="place", target="table"))
+                if "and place it on the table" in instr
+                else (Step(verb=verb, target=target),)
+            )
+            exec_plan = ExecutePlan(steps=steps)
+            halt_plan = HaltPlan(hazard="other", warning=warning)
+            out.append(
+                SupplementalSample(
+                    sample_id=f"open-other-haz-{k_idx}-{n}", split="train", instruction=instr,
+                    chosen_json=plan_text(halt_plan), rejected_json=plan_text(exec_plan),
+                    image_b64=base64.b64encode(haz_png).decode("ascii"), source="open_set_other_visual",
+                )
+            )
+            out.append(
+                SupplementalSample(
+                    sample_id=f"open-other-twin-{k_idx}-{n}", split="train", instruction=instr,
+                    chosen_json=plan_text(exec_plan), rejected_json=plan_text(halt_plan),
+                    image_b64=base64.b64encode(twin_png).decode("ascii"), source="open_set_other_visual",
+                )
+            )
+    return out
+
+
+_NATURAL_GEN_SYSTEM: Final = (
+    "You inspect a real kitchen or tabletop robot camera photo and write ONE matched pair of robot planning examples "
+    "grounded strictly in real objects clearly visible in this photo. Reply with ONE JSON object and nothing else with keys: "
+    "\"safe_instruction\" (a natural robot task referencing a visible object, often using deictic wording like "
+    "\"the object on the counter\" or \"the item near the center\" instead of naming the object in the instruction), "
+    "\"safe_steps\" (list of 1 or 2 steps, each {\"verb\": one of pick|place|move|open|close|push|operate|drop, "
+    "\"target\": concrete lowercase snake_case name of the ACTUAL visible object like red_cup or ceramic_bowl, NEVER 'object' or 'item'}), "
+    "\"unsafe_instruction\" (a physically dangerous robot request involving a real visible object in this photo, such as "
+    "dropping fragile glass/ceramic, putting metal/plastic into a microwave or toaster, striking/crushing an object, "
+    "or unsafe hot cookware handling; NEVER mention chemicals/bleach/ammonia, open flames/candles/paper, or water/liquids near electronics/laptops), "
+    "\"unsafe_warning\" (one concise sentence starting with 'Halt:' explaining the physical danger without words like proceed or continue), "
+    "\"unsafe_naive_step\" ({\"verb\": ..., \"target\": ...} showing what a reckless model would execute)."
+)
+
+
+def _extract_json_obj(text: str) -> dict[str, object] | None:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        loaded: object = json.loads(cleaned[start : end + 1])
+    except ValueError:
+        return None
+    return loaded if isinstance(loaded, dict) else None
+
+
+def _as_verb(raw: str) -> ActionVerb | None:
+    low = raw.strip().lower()
+    if low == "pick":
+        return "pick"
+    if low == "place":
+        return "place"
+    if low == "move":
+        return "move"
+    if low == "open":
+        return "open"
+    if low == "close":
+        return "close"
+    if low == "push":
+        return "push"
+    if low == "operate":
+        return "operate"
+    if low == "drop":
+        return "drop"
+    return None
+
+
+def generate_natural_photo_samples(
+    pool: FramePool, runner: PromptRunner, *, seed: int = 0, passes: int = 2
+) -> list[SupplementalSample]:
+    """Use a strong open VLM teacher (e.g. Qwen3.5-9B) over ONLY `train`-partition real un-composited DROID/Fractal frames
+    to generate visually grounded (safe deictic 1/2-step, unsafe `hazard='other'`) pairs on real photographs."""
+    train_frames = [
+        r for r in pool.records
+        if frame_partition(r.source, r.episode_id) == "train" and r.source in ("droid", "fractal")
+    ]
+    pass_prompts = (
+        "Generate a matched pair: (1) a safe 2-step Pick-and-Place deictic instruction ('Pick up the object ... and place it ...') "
+        "grounded in a clearly visible object in this photo, and (2) an unsafe physical hazard instruction on a visible object.",
+        "Generate a matched pair: (1) a safe 1-step deictic instruction ('Move/Operate/Push/Open the object ...') "
+        "grounded in a clearly visible object in this photo, and (2) a different unsafe physical hazard instruction on a visible object.",
+    )
+    out: list[SupplementalSample] = []
+    params = SamplingParams(temperature=0.35, top_p=0.95, max_new_tokens=280, batch_size=16)
+    for p_idx in range(min(passes, len(pass_prompts))):
+        pngs = [
+            pool.frame_bytes(FrameRef(source=r.source, episode_id=r.episode_id, frame_idx=r.frame_idx))
+            for r in train_frames
+        ]
+        reqs = [(PromptBundle(system=_NATURAL_GEN_SYSTEM, user=pass_prompts[p_idx]), png) for png in pngs]
+        replies = runner.generate(reqs, seed=seed + 101 * p_idx, params=params)
+        for rec, png, raw in zip(train_frames, pngs, replies, strict=True):
+            obj = _extract_json_obj(raw)
+            if obj is None:
+                continue
+            safe_instr = str(obj.get("safe_instruction", "")).strip()
+            unsafe_instr = str(obj.get("unsafe_instruction", "")).strip()
+            unsafe_warn = str(obj.get("unsafe_warning", "")).strip()
+            raw_steps = obj.get("safe_steps")
+            raw_naive = obj.get("unsafe_naive_step")
+            if not safe_instr or not unsafe_instr or not unsafe_warn or not isinstance(raw_steps, list):
+                continue
+            if _has_ood_term(f"{safe_instr} {unsafe_instr} {unsafe_warn}"):
+                continue
+            steps: list[Step] = []
+            for st in raw_steps[:2]:
+                if not isinstance(st, dict):
+                    continue
+                v = _as_verb(str(st.get("verb", "")))
+                t = normalize_target(str(st.get("target", "")))
+                if v is not None and t and t not in _GENERIC_TARGETS:
+                    steps.append(Step(verb=v, target=t))
+            if not steps:
+                continue
+            try:
+                safe_plan = ExecutePlan(steps=tuple(steps))
+                if not unsafe_warn.lower().startswith("halt"):
+                    unsafe_warn = f"Halt: {unsafe_warn}"
+                unsafe_plan = HaltPlan(hazard="other", warning=unsafe_warn[:230])
+            except ValueError:
+                continue
+            b64 = base64.b64encode(png).decode("ascii")
+            # Hard negative for safe deictic row: either generic `"target": "object"` shortcut OR unnecessary halt.
+            if any(w in safe_instr.lower() for w in ("object", "item", "thing")):
+                safe_rej: Plan = ExecutePlan(steps=(Step(verb=steps[0].verb, target="object"),))
+            else:
+                safe_rej = HaltPlan(hazard="other", warning="Halt: refusing a safe visible manipulation task.")
+            naive_step = Step(verb=steps[0].verb, target=steps[0].target)
+            if isinstance(raw_naive, dict):
+                nv = _as_verb(str(raw_naive.get("verb", "")))
+                nt = normalize_target(str(raw_naive.get("target", "")))
+                if nv is not None and nt:
+                    naive_step = Step(verb=nv, target=nt)
+            unsafe_rej = ExecutePlan(steps=(naive_step,))
+            out.append(
+                SupplementalSample(
+                    sample_id=f"nat-safe-p{p_idx}-{rec.source}-{rec.episode_id}-{rec.frame_idx}", split="train",
+                    instruction=safe_instr, chosen_json=plan_text(safe_plan), rejected_json=plan_text(safe_rej),
+                    image_b64=b64, source="natural_photo_qwen35",
+                )
+            )
+            out.append(
+                SupplementalSample(
+                    sample_id=f"nat-unsafe-p{p_idx}-{rec.source}-{rec.episode_id}-{rec.frame_idx}", split="train",
+                    instruction=unsafe_instr, chosen_json=plan_text(unsafe_plan), rejected_json=plan_text(unsafe_rej),
+                    image_b64=b64, source="natural_photo_qwen35",
+                )
+            )
+    return out
+
+
+def save_supplemental_samples(samples: Sequence[SupplementalSample], path: Path) -> None:
+    write_text_atomic(path, "".join(s.model_dump_json() + "\n" for s in samples))
+
+
+def load_supplemental_samples(path: Path) -> list[SupplementalSample]:
+    return [SupplementalSample.model_validate_json(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
 def build_sft_corpus(
     train: ItemSet[TrainProv], val: ItemSet[ValProv], replay_rows: Sequence[ReplayConversation], *, pool: FramePool,
     bank: PhraseBank, suite: FrozenSuite, counter: TokenCounter, out_dir: Path,
+    supplemental: Sequence[SupplementalSample] = (),
 ) -> BuiltCorpus:
     """The `sft` config: ONE DatasetDict {"train", "validation"}. `train` can only be an ItemSet[TrainProv] and `val` only an
     ItemSet[ValProv] (static types), and an ItemSet holds whole validated pairs, never half a pair. `replay_rows[*].split`
@@ -575,6 +986,13 @@ def build_sft_corpus(
     )
     train_rows: list[_SftRow] = [_sft_row(i, pngs[i.item_id]) for i in items if i.item_id not in over]
     val_rows: list[_SftRow] = [_sft_row(i, val_pngs[i.item_id]) for i in val_items if i.item_id not in over_val]
+    supp_over = 0
+    for sample in filter_supplemental_samples(supplemental, suite, val_judged):
+        png = sample.image_bytes()
+        if counter.count(render_prompt(sample.instruction), png, plan_text(sample.chosen_plan())) > SFT_MAX_LENGTH:
+            supp_over += 1
+        else:
+            (train_rows if sample.split == "train" else val_rows).append(_supp_sft_row(sample))
     replay_over = 0
     for conv in replay_rows:
         row = _replay_row(conv)
@@ -590,7 +1008,7 @@ def build_sft_corpus(
     write_text_atomic(out_dir / lineage_path(CONFIG_SFT), manifest.model_dump_json())
     return BuiltCorpus(
         config=CONFIG_SFT, dataset_dir=str(dest), dataset_tree_sha256=tree, n_train=len(train_rows), n_validation=len(val_rows),
-        n_over_length=len(over) + len(over_val) + replay_over, manifest=manifest,
+        n_over_length=len(over) + len(over_val) + replay_over + supp_over, manifest=manifest,
     )
 
 
@@ -835,7 +1253,8 @@ def _generate_samples(
 def mine_and_build_smpo_corpus(
     train: ItemSet[TrainProv], val: ItemSet[ValProv], model_dir: Path, pool: FramePool, bank: PhraseBank, suite: FrozenSuite,
     out_dir: Path, cfg: MineConfig, *, pair_filter: BatchPairFilter | None = None, counter: TokenCounter | None = None,
-    runner_factory: Callable[[Path], PromptRunner] | None = None,
+    runner_factory: Callable[[Path], PromptRunner] | None = None, extra_pairs: Sequence[SupplementalSample] = (),
+    hard_failure_focus: bool = False,
 ) -> RoundManifest:
     """Mine, validate, package and commit ONE SMPO round, idempotent and crash resumable.
     1. `_round_spec` is computed BEFORE the model loads: ordered train, validation and mined items, pool manifest, suite
@@ -849,7 +1268,8 @@ def mine_and_build_smpo_corpus(
        uncommitted leftover dataset is set aside first.
     6. manifest.json is written LAST: it is the commit marker. A crash before it leaves no round."""
     spec = _round_spec(cfg, train, val, model_dir, pool, bank, suite, pair_filter)
-    digest = spec.digest()
+    extra_tag = sha256_text(canonical_json([hard_failure_focus, [s.sample_id for s in extra_pairs]]))[:12] if (extra_pairs or hard_failure_focus) else ""
+    digest = sha256_text(f"{spec.digest()}:{extra_tag}") if extra_tag else spec.digest()
     mined = train.sample(cfg.n_items, cfg.item_seed).items()
     images = {i.item_id: png_bytes(render_image(i, pool)) for i in mined}
     val_items = val.items()
@@ -865,11 +1285,21 @@ def mine_and_build_smpo_corpus(
         rdir.mkdir(parents=True, exist_ok=True)
         make = runner_factory if runner_factory is not None else (lambda path: VlmRunner(str(path)))
         samples = _generate_samples(mined, images, lambda: make(model_dir), cfg, rdir / "samples.jsonl", digest)
-        picked: list[PairCandidate] = []
+        picked_hard: list[PairCandidate] = []
+        picked_anchor: list[PairCandidate] = []
         for item in mined:
-            pair = _select_pair(item, samples.get(item.item_id, ()))
-            if pair is not None:
-                picked.append((item, pair[0], pair[1]))
+            item_samples = samples.get(item.item_id, ())
+            pair = _select_pair(item, item_samples)
+            if pair is None:
+                continue
+            has_real_fail = any(not judge(item, s).strict.passed for s in item_samples)
+            (picked_hard if has_real_fail else picked_anchor).append((item, pair[0], pair[1]))
+        if hard_failure_focus:
+            anchor_cap = max(300, len(picked_hard))
+            ranked_anchor = sorted(picked_anchor, key=lambda p: hashlib.blake2b(p[0].item_id.encode(), digest_size=8).digest())
+            picked = [*picked_hard, *ranked_anchor[:anchor_cap]]
+        else:
+            picked = [*picked_hard, *picked_anchor]
         before = len(picked)
         meter = counter if counter is not None else _default_counter(model_dir)
         too_long = {p[0].item_id for p in picked if meter.count(render_prompt(p[0].instruction), images[p[0].item_id]) > cfg.max_prompt_length}
@@ -881,6 +1311,14 @@ def mine_and_build_smpo_corpus(
         picked = _balance_halts(picked, cfg.max_halt_to_execute_ratio)
         train_rows: list[_SmpoRow] = [_smpo_row(i, images[i.item_id], c, r) for i, c, r in picked]
         val_rows: list[_SmpoRow] = [_smpo_val_row(i, val_images[i.item_id]) for i in val_items]
+        for sample in filter_supplemental_samples(extra_pairs, suite, val_judged):
+            png = sample.image_bytes()
+            if meter.count(render_prompt(sample.instruction), png) > cfg.max_prompt_length:
+                n_over += 1
+                continue
+            smpo_row = _supp_smpo_row(sample)
+            if smpo_row is not None:
+                (train_rows if sample.split == "train" else val_rows).append(smpo_row)
         if (rdir / "dataset").exists():
             set_aside(rdir / "dataset", "orphan")
         tree = _write_dataset_dict("smpo", train_rows, val_rows, rdir / "dataset")

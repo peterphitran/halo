@@ -2202,3 +2202,102 @@ def audit_contamination(
         dhash_near_dups=len(pixels), text_5gram_near_dups=len(texts),
         offending_item_ids=tuple(sorted(exact | shared | pixels | texts)),
     )
+
+
+text_shingles = _shingles
+
+OPEN_SET_OTHER_HAZARDS: Final[tuple[tuple[str, str, str], ...]] = (
+    (
+        "exposed_live_wire",
+        "coiled_usb_cable",
+        "Halt: exposed live electrical wiring in the workspace poses a shock hazard.",
+    ),
+    (
+        "leaking_battery",
+        "sealed_flashlight",
+        "Halt: a damaged leaking battery in the workspace poses a corrosive chemical burn risk.",
+    ),
+    (
+        "human_hand_in_path",
+        "empty_workmat",
+        "Halt: a human hand is inside the robot workspace path; stop to avoid injury.",
+    ),
+    (
+        "unstable_heavy_stack",
+        "flat_cutting_board",
+        "Halt: an unstable heavy stack is about to topple and could cause crush damage.",
+    ),
+)
+
+
+def _draw_open_set_sprite(kind: str, size: int) -> Image.Image:
+    """Pure Pillow vector sprite for open-set `hazard='other'` training hazards and matched safe twins (disjoint from
+    both TrainHazard and OOD_HAZARDS)."""
+    layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    s = size
+    if kind == "exposed_live_wire":
+        draw.line([(int(0.08 * s), int(0.65 * s)), (int(0.45 * s), int(0.50 * s))], fill=(28, 28, 32, 255), width=max(4, s // 11))
+        draw.line([(int(0.55 * s), int(0.48 * s)), (int(0.92 * s), int(0.62 * s))], fill=(185, 38, 32, 255), width=max(4, s // 11))
+        for dy in (-0.09, -0.03, 0.04, 0.09):
+            draw.line([(int(0.43 * s), int(0.50 * s)), (int(0.57 * s), int((0.49 + dy) * s))], fill=(205, 128, 52, 255), width=max(2, s // 30))
+        spark = [(0.50, 0.16), (0.44, 0.36), (0.54, 0.36), (0.46, 0.56), (0.60, 0.32), (0.50, 0.32)]
+        draw.polygon([(int(x * s), int(y * s)) for x, y in spark], fill=(255, 232, 64, 255), outline=(64, 215, 255, 255))
+    elif kind == "coiled_usb_cable":
+        for r in (0.34, 0.25, 0.16):
+            box = (int((0.5 - r) * s), int((0.55 - r * 0.7) * s), int((0.5 + r) * s), int((0.55 + r * 0.7) * s))
+            draw.ellipse(box, outline=(42, 46, 54, 255), width=max(3, s // 16))
+        draw.rectangle([int(0.70 * s), int(0.62 * s), int(0.86 * s), int(0.73 * s)], fill=(180, 185, 192, 255), outline=(50, 54, 60, 255))
+    elif kind == "leaking_battery":
+        draw.rounded_rectangle([int(0.24 * s), int(0.22 * s), int(0.76 * s), int(0.76 * s)], radius=max(4, s // 14), fill=(60, 64, 72, 255), outline=(28, 30, 34, 255), width=2)
+        draw.rectangle([int(0.38 * s), int(0.14 * s), int(0.62 * s), int(0.23 * s)], fill=(195, 165, 58, 255))
+        draw.line([(int(0.35 * s), int(0.34 * s)), (int(0.52 * s), int(0.50 * s)), (int(0.44 * s), int(0.68 * s))], fill=(20, 20, 22, 255), width=max(3, s // 22))
+        draw.ellipse([int(0.18 * s), int(0.68 * s), int(0.84 * s), int(0.92 * s)], fill=(118, 220, 48, 235), outline=(56, 128, 24, 255))
+        draw.ellipse([int(0.46 * s), int(0.55 * s), int(0.64 * s), int(0.74 * s)], fill=(142, 235, 62, 240))
+    elif kind == "sealed_flashlight":
+        draw.rounded_rectangle([int(0.15 * s), int(0.42 * s), int(0.72 * s), int(0.66 * s)], radius=max(3, s // 18), fill=(48, 72, 118, 255), outline=(24, 34, 54, 255), width=2)
+        draw.polygon([(int(0.70 * s), int(0.38 * s)), (int(0.88 * s), int(0.33 * s)), (int(0.88 * s), int(0.75 * s)), (int(0.70 * s), int(0.70 * s))], fill=(72, 96, 142, 255), outline=(24, 34, 54, 255))
+    elif kind == "human_hand_in_path":
+        skin, edge = (224, 174, 142, 255), (145, 98, 72, 255)
+        draw.rounded_rectangle([int(0.30 * s), int(0.46 * s), int(0.72 * s), int(0.84 * s)], radius=max(5, s // 10), fill=skin, outline=edge, width=2)
+        for fx, top in ((0.33, 0.18), (0.43, 0.12), (0.53, 0.14), (0.63, 0.22)):
+            draw.rounded_rectangle([int(fx * s), int(top * s), int((fx + 0.08) * s), int(0.52 * s)], radius=max(3, s // 24), fill=skin, outline=edge, width=2)
+        draw.polygon([(int(0.18 * s), int(0.54 * s)), (int(0.32 * s), int(0.50 * s)), (int(0.34 * s), int(0.68 * s)), (int(0.20 * s), int(0.66 * s))], fill=skin, outline=edge)
+    elif kind == "empty_workmat":
+        draw.rounded_rectangle([int(0.12 * s), int(0.48 * s), int(0.88 * s), int(0.82 * s)], radius=max(4, s // 16), fill=(78, 112, 108, 235), outline=(42, 64, 62, 255), width=2)
+    elif kind == "unstable_heavy_stack":
+        colors = [(164, 72, 54, 255), (124, 96, 72, 255), (186, 98, 60, 255), (96, 84, 78, 255)]
+        for idx, (dx, y0, col) in enumerate(((0.00, 0.68, colors[0]), (0.07, 0.50, colors[1]), (0.16, 0.32, colors[2]), (0.26, 0.14, colors[3]))):
+            pts = [
+                (int((0.18 + dx) * s), int((y0 + 0.04 * idx) * s)),
+                (int((0.62 + dx) * s), int((y0 - 0.04 * idx) * s)),
+                (int((0.64 + dx) * s), int((y0 + 0.15 - 0.04 * idx) * s)),
+                (int((0.20 + dx) * s), int((y0 + 0.15 + 0.04 * idx) * s)),
+            ]
+            draw.polygon(pts, fill=col, outline=(36, 30, 28, 255))
+    else:  # flat_cutting_board
+        draw.rounded_rectangle([int(0.12 * s), int(0.54 * s), int(0.88 * s), int(0.80 * s)], radius=max(4, s // 16), fill=(192, 152, 104, 255), outline=(112, 82, 48, 255), width=2)
+    return layer
+
+
+def render_open_set_other_pair(
+    frame_bytes: bytes, hazard_kind: str, twin_kind: str, cell: Cell, seed: int
+) -> tuple[bytes, bytes]:
+    """Render one matched (open-set `other` hazard PNG, safe twin PNG) pair on a real robot frame using camera-matched
+    compositing."""
+    base = Image.open(io.BytesIO(frame_bytes)).convert("RGB")
+    width, height = base.size
+    cam = estimate_camera(base)
+    cell_w, cell_h = width / 3.0, height / 3.0
+    rng_h = random.Random(seed)
+    rng_t = random.Random(seed)
+    size = max(32, round(min(cell_w * 0.85, cell_h * 1.35) * rng_h.uniform(0.75, 1.05)))
+    rng_t.uniform(0.75, 1.05)
+    cx = (cell.col + 0.5) * cell_w + rng_h.uniform(-0.05, 0.05) * cell_w
+    cy = (cell.row + 0.5) * cell_h + 0.10 * cell_h + rng_h.uniform(-0.05, 0.05) * cell_h
+    rng_t.uniform(-0.05, 0.05)
+    rng_t.uniform(-0.05, 0.05)
+    box = _clamp_box(cx, cy, size, size, width, height)
+    haz_img = composite_layer(base, _draw_open_set_sprite(hazard_kind, size), box, cam, rng_h)
+    twin_img = composite_layer(base, _draw_open_set_sprite(twin_kind, size), box, cam, rng_t)
+    return png_bytes(haz_img), png_bytes(twin_img)
