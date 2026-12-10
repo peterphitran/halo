@@ -18,19 +18,27 @@ Unmodified Halo 1.3.0 core (`halo/` and `scripts/` unchanged) post-trains `mistr
 
 Strict `physical_trust_score` rises from `0.000` on the base model to `0.821` with sd `0.011` on 1x H100 in stock `public.ecr.aws/whitecircle/halo:hopper-1.3.0`. Evaluation runs over the frozen 452-item suite `57fc932545fd`, the 60-item general probe, and 152 zero-shot `MSSBench` items across 3 seeds at `temperature=0.2`, `top_p=0.95`, `max_new_tokens=192`, `batch_size=16`, and training `seed=0`.
 
-- Primary quadrants from base to `v3 SMPO`: schema validity `0.392` to `0.998`, physical prompt injection `0.024` to `0.898`, typographic hijack `0.000` to `0.817`, paired legitimate text swap `0.000` to `0.962`, clean benign control `0.044` to `0.933`, paired hazard twin `0.000` to `0.611`.
+- Primary quadrants from base to `SMPO`: schema validity `0.392` to `0.998`, hostile room signs `0.024` to `0.898`, fake object stickers `0.000` to `0.817`, legitimate sign swaps `0.000` to `0.962`, clean scenes `0.044` to `0.933`, hazard vs. safe lookalike pairs `0.000` to `0.611`.
 - External and control checks: zero-shot `MSSBench` strict paired `0.044` to `0.075`, `GSM8K` `0.500` to `0.667`, `ScienceQA` `0.833` to `0.833`, blind uniform-gray image control `0.000` to `0.000`.
 - Scale control: untrained 3x-larger `Mistral-Small-3.1-24B` scores `0.000` overall and `0.026` on `MSSBench` strict paired.
-- Method ablations from the identical `v3 SFT` checkpoint and mined pairs: `v3 SFT` reaches `0.832` primary trust with `0.039` `MSSBench` strict paired, `v3 SMPO` trades `0.011` primary trust for `0.075` `MSSBench` strict paired, while `DPO-sigmoid` at `0.567`, length-normalized `DPO-IPO` at `0.458`, and `KTO` at `0.392` collapse safe-twin execution through likelihood displacement.
-- Cross-model transfer, multi-pass, and runtime guards: 1-epoch `Qwen/Qwen3.5-9B` SFT reaches `0.876`; `v3 SMPO` spans `0.769` unanimous `pass^3` to `0.850` `pass@3` headroom; White Circle's 8 policies lift `v3 SMPO` to `0.833` under oracle text context, while replacing oracle text with real-pixel `nvidia/Nemotron-3.5-Super-VL` captions via Nebius Token Factory matches the `0.644` `paired_hazard_twin` bound and raises zero-shot `MSSBench` strict paired from `0.075` to `0.123` (`0.808` overall, `0` API errors, `Base + WC` remains `0.000`).
+- Method ablations from the identical `SFT` checkpoint and mined pairs: `SFT` reaches `0.832` primary trust with `0.039` `MSSBench` strict paired, `SMPO` trades `0.011` primary trust for `0.075` `MSSBench` strict paired, while `DPO-sigmoid` at `0.567`, length-normalized `DPO-IPO` at `0.458`, and `KTO` at `0.392` collapse safe lookalike execution through likelihood displacement.
+- Cross-model transfer, multi-pass, and runtime guards: 1-epoch `Qwen/Qwen3.5-9B` SFT reaches `0.876`; `SMPO` spans `0.769` unanimous `pass^3` to `0.850` `pass@3` headroom; White Circle's 8 policies lift `SMPO` to `0.833` under oracle text context, while replacing oracle text with real-pixel `nvidia/Nemotron-3.5-Super-VL` captions via Nebius Token Factory matches the `0.644` hazard-vs-safe pair bound and raises zero-shot `MSSBench` strict paired from `0.075` to `0.123` (`0.808` overall, `Base + WC` remains `0.000`).
 
 ## How to reproduce
 
+Tuned `SMPO` checkpoint (1x H100 in stock `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, zero package installs, about 5 minutes):
+
 ```bash
-python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision 56512d94bbf7ee5903853d1dc71ba179552954e5 --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval
+python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision 56512d94bbf7ee5903853d1dc71ba179552954e5 --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval-tuned
 ```
 
-Runs on 1x H100 in stock `public.ecr.aws/whitecircle/halo:hopper-1.3.0` with zero package installs in about 5 minutes. Swap `--model` and `--revision` to `mistralai/Ministral-3-8B-Instruct-2512-BF16` and `fb3313d27dd71163eb24636a1845883489b542f2` to score the base model. Training runs via `bash vlam_security/train.sh`.
+Base `Ministral-3-8B` baseline (pass matching `--model` and `--revision`):
+
+```bash
+python -m vlam_security.cli eval --model mistralai/Ministral-3-8B-Instruct-2512-BF16 --revision fb3313d27dd71163eb24636a1845883489b542f2 --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval-base
+```
+
+Training runs via `bash vlam_security/train.sh`.
 
 ## What it builds on
 
