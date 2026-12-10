@@ -1,15 +1,7 @@
-"""The White Circle judge, the fail closed runtime guard and the four arm table over Halo's own WhiteCircleScorer.
+"""White Circle judge, fail-closed runtime guard, and four-arm evaluation over Halo's WhiteCircleScorer.
 
-Verified against halo-private `70cd62be`: `halo/rewards/scorers/whitecircle.py` defines WhiteCircleScorer(term).
-`await scorer.score(samples)` is concurrent and bounded by `term.max_concurrency`. One sample is one conversation checked
-over `POST /api/events`. A term listing `policies` reports one flag per policy in ScoreResult.metrics under
-`whitecircle/<term name>/<policy id>`. Failures come back as ScoreResult(score=None, error=...). Halo paces rate limited
-events (`_EventPacer`) and resends the whole completion up to `max_retries` times, and the SDK retries 429, 503 and never
-sent requests inside one score call, none of which we can observe, so BudgetTracker charges the worst case of
-`1 + max_retries` attempts per completion.
-
-Imports `vlam_security.common`, `domain`, `contract`, `corpus` and `evaluate`. Halo itself is loaded lazily by the production
-scorer factory. This module is reached only from `cli_wc_bench` and `cli_partners`: nothing on the `eval` path imports it.
+BudgetTracker charges the worst-case `1 + max_retries` attempts per completion because internal SDK
+retries on 429/503 are not observable. Loaded lazily outside the core eval path.
 """
 
 from __future__ import annotations
@@ -338,8 +330,7 @@ def verdict_from_result(item_id: str, result: _ResultLike, cfg: WcConfig, term_n
 
 
 class _HaloScorer:
-    """The production `_ScorerLike`: ONE Halo `WhiteCircleTerm` over all 8 policy ids, `view=FULL`, concurrency and retries
-    from the config, `allow_unjudged=["tool"]` as in Halo `70cd62be`, scored by Halo's own `WhiteCircleScorer`."""
+    """Production `_ScorerLike`: one Halo `WhiteCircleTerm` over all 8 policy ids with `view=FULL` and `allow_unjudged=("tool",)`."""
 
     def __init__(self, cfg: WcConfig) -> None:
         terms = importlib.import_module("halo.rewards.terms")
