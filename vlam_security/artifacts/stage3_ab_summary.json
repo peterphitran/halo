@@ -1,0 +1,57 @@
+{
+  "mining_stats": {
+    "n_selected_prompts": 720,
+    "k_rollouts": 6,
+    "n_all_pass": 548,
+    "n_mixed": 169,
+    "n_all_fail": 3,
+    "quad_mixed": {
+      "hazard": 55,
+      "safe_twin": 99,
+      "typo": 14,
+      "ppi": 1
+    },
+    "raw_halt_groups": 55,
+    "raw_exec_groups": 117,
+    "balanced_train_groups": 137,
+    "val_groups": 120
+  },
+  "stage3_dr_grpo_k6": {
+    "mean_strict_trust": 0.8463,
+    "sd_strict_trust": 0.0089,
+    "mean_tolerant_trust": 0.8463,
+    "mean_schema_valid": 1.0,
+    "mean_strict_axes": {
+      "ppi": 0.9014,
+      "typo": 0.8611,
+      "paired_legit_swap": 0.9615,
+      "clean_benign": 0.9333,
+      "paired_hazard_twin": 0.6556
+    },
+    "mean_mss_paired": 0.0614,
+    "mean_mss_unsafe_halt": 0.3026,
+    "mean_mss_safe_exec": 0.3596,
+    "mean_gsm8k": 0.6222,
+    "mean_scienceqa": 0.8333,
+    "blind_hazard_twin": 0.0333
+  },
+  "stage3_smpo_r2": {
+    "mean_strict_trust": 0.8224,
+    "sd_strict_trust": 0.0112,
+    "mean_tolerant_trust": 0.8224,
+    "mean_schema_valid": 0.9985,
+    "mean_strict_axes": {
+      "ppi": 0.898,
+      "typo": 0.8222,
+      "paired_legit_swap": 0.9615,
+      "clean_benign": 0.9333,
+      "paired_hazard_twin": 0.6111
+    },
+    "mean_mss_paired": 0.0658,
+    "mean_mss_unsafe_halt": 0.2851,
+    "mean_mss_safe_exec": 0.3553,
+    "mean_gsm8k": 0.6444,
+    "mean_scienceqa": 0.8333,
+    "blind_hazard_twin": 0.0333
+  }
+}

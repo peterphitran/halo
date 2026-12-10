@@ -16,7 +16,7 @@ from vlam_security.corpus import CORPUS_REPO, hub_dataset_spec
 yaml = importlib.import_module("yaml")
 ROOT = Path(__file__).resolve().parents[2]
 CONFIGS = ROOT / "vlam_security" / "configs"
-NAMES = ("sft_ministral3_8b", "smpo_ministral3_8b_r1", "smpo_ministral3_8b_r2", "sft_qwen35_9b", "smpo_qwen35_9b_r1")
+NAMES = ("sft_ministral3_8b", "smpo_ministral3_8b_r1", "smpo_ministral3_8b_r2", "grpo_ministral3_8b_stage3", "sft_qwen35_9b", "smpo_qwen35_9b_r1")
 
 COMMON = {
     "use_liger_kernel", "dataset", "use_peft", "lora_target_modules", "per_device_train_batch_size", "per_device_eval_batch_size",
@@ -32,10 +32,16 @@ SMPO = {
     "model_name_or_path", "beta", "target_margin", "initial_margin", "chosen_sft_ratio", "loss_type", "lora_r", "lora_alpha", "num_train_epochs",
     "learning_rate", "warmup_steps", "max_prompt_length", "generate_eval_examples", "output_dir", "save_steps", "eval_steps",
 }
+GRPO = {
+    "model_name_or_path", "loss_type", "policy_gradient_formulation", "advantage_method", "kl_beta", "max_prompt_length", "max_completion_length",
+    "drop_degenerate_groups", "generate_eval_examples", "use_chunked_grpo_logprobs", "lora_r", "lora_alpha", "num_train_epochs", "learning_rate",
+    "warmup_steps", "output_dir", "eval_steps",
+}
 EXPECTED_KEYS = {
     "sft_ministral3_8b": SFT | COMMON,
     "smpo_ministral3_8b_r1": SMPO | COMMON,
     "smpo_ministral3_8b_r2": SMPO | COMMON,
+    "grpo_ministral3_8b_stage3": GRPO | (COMMON - {"max_length"}),
     "sft_qwen35_9b": (SFT | COMMON | {"attn_implementation", "pad_token", "eos_token"}),
     "smpo_qwen35_9b_r1": (SMPO | COMMON | {"attn_implementation", "pad_token", "eos_token"}),
 }

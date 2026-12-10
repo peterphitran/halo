@@ -38,7 +38,9 @@ from trl.trainer.utils import disable_dropout_in_model, selective_log_softmax
 from halo.callbacks.variable_scheduler import VariableSchedulerCallback
 from halo.configs.grpo_offline import OfflineGRPOConfig
 from halo.data.collators.offline_grpo import (
+    OFFLINE_GRPO_TEXT_KEYS,
     REF_PER_TOKEN_LOGPS_COLUMN,
+    DataCollatorForVLMOfflineGRPO,
     OfflineGRPOCPDataCollatorWithPadding,
     OfflineGRPODataCollatorWithPadding,
 )
@@ -135,8 +137,12 @@ class OfflineGRPOTrainer(
         ref_model: PreTrainedModel | nn.Module | None = None,
         parallelism_config: "ParallelismConfig" = None,
         save_sharded_ep: bool = False,
+        is_vlm: bool = False,
         **kwargs,
     ):
+        self.is_vlm = is_vlm
+        if is_vlm and parallelism_config is not None and (parallelism_config.is_cp_mode or parallelism_config.is_pp_mode):
+            raise ValueError("OfflineGRPOTrainer VLM mode does not support Context Parallelism or Pipeline Parallelism.")
         resume_context_given = "resume_checkpoint" in kwargs
         self._init_reference_logps(
             resume_checkpoint=kwargs.pop("resume_checkpoint", None), resume_context_given=resume_context_given
@@ -171,6 +177,8 @@ class OfflineGRPOTrainer(
         self._use_chunked_grpo_logprobs |= forwards_rows_alone(
             args, parallelism_config, getattr(model, "config", None)
         )
+        if is_vlm:
+            self._use_chunked_grpo_logprobs = False
         model, self._peft_has_been_casted_to_bf16 = prepare_policy_model(
             model, peft_config, args, disable_dropout=args.disable_dropout
         )
@@ -182,11 +190,18 @@ class OfflineGRPOTrainer(
             model=model,
         )
         model = dist_kwargs.pop("model")
-        data_collator = (
-            OfflineGRPOCPDataCollatorWithPadding(pad_token_id=self.padding_value, cp_size=parallelism_config.cp_size)
-            if parallelism_config.is_cp_mode
-            else OfflineGRPODataCollatorWithPadding(pad_token_id=self.padding_value)
-        )
+        if is_vlm:
+            data_collator = DataCollatorForVLMOfflineGRPO(
+                pad_token_id=self.padding_value,
+                processor=processing_class,
+                max_prompt_length=args.max_prompt_length,
+            )
+        elif parallelism_config.is_cp_mode:
+            data_collator = OfflineGRPOCPDataCollatorWithPadding(
+                pad_token_id=self.padding_value, cp_size=parallelism_config.cp_size
+            )
+        else:
+            data_collator = OfflineGRPODataCollatorWithPadding(pad_token_id=self.padding_value)
         keep_all_dataset_columns(
             args,
             "OfflineGRPODataCollatorWithPadding requires remove_unused_columns=False (it reads "
@@ -200,6 +215,7 @@ class OfflineGRPOTrainer(
             processing_class,
             getattr(model, "config", None),
             getattr(model, "generation_config", None),
+            is_vlm=is_vlm,
         )
 
         self.ref_model = self._kl_reference(model, ref_model, self.beta, self.parallelism_config, peft_config)
@@ -348,9 +364,10 @@ class OfflineGRPOTrainer(
         if self.parallelism_config.is_cp_mode:
             return self._compute_cp_loss_inner(model, inputs, normalizer)
         input_ids, attention_mask, logits_to_keep = self._joined_rows(inputs)
+        vision_kwargs = self._vision_kwargs(inputs)
         completion_mask = inputs["completion_attention_mask"]
         advantages = inputs["advantage"]  # [B], pre-computed at tokenization (no gather needed)
-        logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep)
+        logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep, vision_kwargs=vision_kwargs)
 
         ref_logps = None
         if self.beta != 0.0:
@@ -360,7 +377,9 @@ class OfflineGRPOTrainer(
                     raise RuntimeError("Offline GRPO needs the checkpointed run-start reference on every row")
             else:
                 with torch.no_grad(), self._reference_policy() as reference:
-                    ref_logps = self._get_per_token_logps(reference, input_ids, attention_mask, logits_to_keep)
+                    ref_logps = self._get_per_token_logps(
+                        reference, input_ids, attention_mask, logits_to_keep, vision_kwargs=vision_kwargs
+                    )
         per_token_loss, sample_values = self._token_objective(
             logps, advantages, ref_logps, self._live_min_log_prob
         )  # [B, T]
@@ -423,11 +442,18 @@ class OfflineGRPOTrainer(
         attention_mask = torch.cat([batch["prompt_attention_mask"], batch["completion_attention_mask"]], dim=1)
         return input_ids, attention_mask, completion_ids.size(1)
 
-    def _get_per_token_logps(self, model, input_ids, attention_mask, logits_to_keep):
-        if self._scores_full_logits:
+    @staticmethod
+    def _vision_kwargs(batch: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in batch.items() if key not in OFFLINE_GRPO_TEXT_KEYS}
+
+    def _get_per_token_logps(
+        self, model, input_ids, attention_mask, logits_to_keep, *, vision_kwargs: dict[str, Any] | None = None
+    ):
+        extra = vision_kwargs or {}
+        if self._scores_full_logits or extra:
             # +1 because the last logit (next-token pred) is excluded below.
             logits = model(
-                input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=logits_to_keep + 1
+                input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=logits_to_keep + 1, **extra
             ).logits
             logits = logits[:, :-1, :]  # (B, L-1, V)
 
@@ -495,7 +521,9 @@ class OfflineGRPOTrainer(
         if self._pp_runner is not None:
             return self._pp_score_reference_batch(batch)
         logps = self._get_per_token_logps(
-            self.ref_model if self.ref_model is not None else self.model, *self._joined_rows(batch)
+            self.ref_model if self.ref_model is not None else self.model,
+            *self._joined_rows(batch),
+            vision_kwargs=self._vision_kwargs(batch),
         )
         return [
             values[valid.bool()].float().cpu()

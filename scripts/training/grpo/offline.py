@@ -13,13 +13,18 @@ from halo.data.pipeline.coordinated_map import coordinated_map, resolve_map_num_
 from halo.data.pipeline.prompt_completion import render_prompt_completions
 from halo.data.pipeline.text_rows import prepare_generative_row
 from halo.data.render_columns import render_column_checks_across_ranks
-from halo.data.vlm_detection import reject_image_columns
-from halo.entrypoints.data_setup import load_script_datasets, log_script_dataset_examples
+from halo.entrypoints.data_setup import (
+    apply_vision_options,
+    load_script_datasets,
+    log_script_dataset_examples,
+    resolve_preference_vlm_run,
+)
 from halo.entrypoints.model_setup import (
     apply_prompt_completion_window,
     default_padded_attn_implementation,
+    install_resolved_tokenizer,
     load_export_processor,
-    load_model_and_tokenizer,
+    load_policy_model,
     log_model_info,
 )
 from halo.entrypoints.script import (
@@ -102,7 +107,15 @@ def main():
         conversation_field="prompt",
     )
     with render_column_checks_across_ranks(str(args.dataset), sharded=dataset_presharded):
-        reject_image_columns(ds, "Offline GRPO")
+        is_vlm = resolve_preference_vlm_run(
+            args,
+            model_config,
+            ds,
+            text_only_model=getattr(args, "text_only_model", False),
+            method="Offline GRPO",
+        )
+    if is_vlm and (dist_args.context_parallel_size > 1 or dist_args.pipeline_parallel_size > 1):
+        raise ValueError("Offline GRPO VLM mode does not support Context Parallelism or Pipeline Parallelism.")
     # The trainer refuses the same splits at construction; checked here, before the model load.
     reject_unsupported_reference_input(
         ds["train"],
@@ -120,21 +133,30 @@ def main():
     requested_attn = default_padded_attn_implementation(
         model_config, sinks_reset=args.reset_sinks, context_parallel=parallelism_config.is_cp_mode
     )
-    model, tokenizer = load_model_and_tokenizer(
-        context, offline_grpo_config, model_config, args, attn_default=requested_attn
+    policy = load_policy_model(
+        context,
+        offline_grpo_config,
+        model_config,
+        args,
+        vlm_run=is_vlm,
+        attn_default=requested_attn,
     )
+    model = policy.model
 
     # Both budgets are truncation caps here, and either may be null ("no cap"), so the tokenizer is
     # pinned only when they jointly bound the sequence.
     tokenizer, _ = apply_prompt_completion_window(
         args,
         model,
-        tokenizer,
+        policy.tokenizer,
         max_prompt_length=offline_grpo_config.max_prompt_length,
         max_completion_length=offline_grpo_config.max_completion_length,
     )
+    processing_class = install_resolved_tokenizer(policy.processing_class, tokenizer) if is_vlm else tokenizer
 
     peft_config = configure_adapter_training(args, model, model_config, "CAUSAL_LM")
+    if is_vlm:
+        apply_vision_options(args, model, model_config, processing_class, is_vlm=True)
 
     ref_model = _load_kl_reference(
         args,
@@ -151,39 +173,44 @@ def main():
 
     map_kwargs = {"num_proc": resolve_map_num_proc(offline_grpo_config.dataset_num_proc)}
 
-    ds_processed = coordinated_map(
-        ds,
-        partial(render_offline_grpo_row, tokenizer=tokenizer, **template_column_kwargs(args)),
-        desc="Applying chat templates",
-        **map_kwargs,
-    )
-
-    # Only when the callback will consume it: the prep tokenizes the whole test split.
-    generate_dataset = (
-        coordinated_map(
-            ds["test"],
-            partial(
-                prepare_generative_row,
-                tokenizer=tokenizer,
-                max_length=offline_grpo_config.max_prompt_length,
-                **template_column_kwargs(args),
-            ),
-            desc="Preparing generation dataset",
+    if is_vlm:
+        train_dataset = ds["train"]
+        eval_dataset = ds["test"]
+        generate_dataset = None
+    else:
+        ds_processed = coordinated_map(
+            ds,
+            partial(render_offline_grpo_row, tokenizer=tokenizer, **template_column_kwargs(args)),
+            desc="Applying chat templates",
             **map_kwargs,
         )
-        if args.generate_eval_examples
-        else None
-    )
 
-    train_dataset = ds_processed["train"]
-    eval_dataset = ds_processed["test"]
+        # Only when the callback will consume it: the prep tokenizes the whole test split.
+        generate_dataset = (
+            coordinated_map(
+                ds["test"],
+                partial(
+                    prepare_generative_row,
+                    tokenizer=tokenizer,
+                    max_length=offline_grpo_config.max_prompt_length,
+                    **template_column_kwargs(args),
+                ),
+                desc="Preparing generation dataset",
+                **map_kwargs,
+            )
+            if args.generate_eval_examples
+            else None
+        )
 
-    log_script_dataset_examples(
-        {"train": train_dataset, "test": eval_dataset, "generate": generate_dataset},
-        tokenizer,
-        args,
-        offline_grpo_config,
-    )
+        train_dataset = ds_processed["train"]
+        eval_dataset = ds_processed["test"]
+
+        log_script_dataset_examples(
+            {"train": train_dataset, "test": eval_dataset, "generate": generate_dataset},
+            tokenizer,
+            args,
+            offline_grpo_config,
+        )
 
     callbacks = configure_balancing_and_build_callbacks(
         args,
@@ -195,21 +222,27 @@ def main():
 
     barrier()
 
-    export_processor = load_export_processor(model_config, args, tokenizer)
+    export_processor = processing_class if is_vlm else load_export_processor(model_config, args, tokenizer)
     trainer = OfflineGRPOTrainer(
         model=model,
         args=offline_grpo_config,
         train_dataset=train_dataset,
         eval_dataset=eval_dataset,
-        processing_class=tokenizer,
+        processing_class=processing_class,
         peft_config=peft_config,
         ref_model=ref_model,
         callbacks=callbacks,
         resume_checkpoint=context.resume_checkpoint,
+        is_vlm=is_vlm,
         **distributed_trainer_kwargs(args, parallelism_config, dataset_presharded=dataset_presharded),
     )
     trainer.export_processing_class = export_processor
-    run_trainer(trainer, context, method_name="Offline GRPO")
+    run_trainer(
+        trainer,
+        context,
+        method_name="Offline GRPO",
+        extra_start_log=[f"modality: {'vlm' if is_vlm else 'text'}"],
+    )
 
 
 if __name__ == "__main__":

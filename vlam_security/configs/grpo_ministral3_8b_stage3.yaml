@@ -1,0 +1,41 @@
+# Stage 3 VLM Dr. GRPO (k=6 shaped verifiable rewards) initialized from the merged Stage 2 SMPO R1 checkpoint.
+# Runs on 1x H100 via: torchrun --nproc_per_node=1 scripts/training/grpo/offline.py vlam_security/configs/grpo_ministral3_8b_stage3.yaml
+model_name_or_path: "ptran13/ministral-3-8b-vlam-trust"
+dataset: "ptran13/vlam-security-corpus:grpo_stage3"
+output_dir: "/tmp/vlam-grpo-stage3"
+use_liger_kernel: false
+loss_type: "dr_grpo"
+policy_gradient_formulation: "reinforce"
+advantage_method: "z_norm"
+kl_beta: 0.10
+max_prompt_length: 1536
+max_completion_length: 192
+drop_degenerate_groups: true
+generate_eval_examples: false
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules: ".*language_model\\.layers\\.\\d+\\.(self_attn\\.(q_proj|k_proj|v_proj|o_proj)|mlp\\.(gate_proj|up_proj|down_proj))"
+num_train_epochs: 1.0
+learning_rate: 5.0e-06
+warmup_steps: 10
+lr_scheduler_type: "cosine"
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+bf16: true
+remove_unused_columns: false
+use_chunked_grpo_logprobs: false
+save_strategy: "epoch"
+save_total_limit: 2
+save_only_model: false
+eval_strategy: "steps"
+eval_steps: 25
+logging_steps: 1
+logging_first_step: true
+report_to: "none"
+dataloader_num_workers: 2
+seed: 0

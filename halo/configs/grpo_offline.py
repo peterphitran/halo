@@ -10,11 +10,12 @@ from halo.configs.script_arguments import (
     DatasetNumProcArguments,
     GenerationEvalArguments,
     ModelInitKwargsArguments,
+    VisionTrainingArguments,
 )
 
 
 @dataclass
-class OfflineGRPOScriptArguments(GenerationEvalArguments, CommonScriptArguments):
+class OfflineGRPOScriptArguments(VisionTrainingArguments, GenerationEvalArguments, CommonScriptArguments):
     PROJECT_NAME: ClassVar[str] = "offline-grpo-tuning"
 
 

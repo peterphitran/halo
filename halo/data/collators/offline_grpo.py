@@ -4,8 +4,13 @@ from dataclasses import dataclass
 from typing import Any
 
 import torch
+import torch.nn.functional as F
+from transformers import ProcessorMixin
 from trl.trainer.utils import pad
 
+from halo.data.chat_render import lacks_emitted_bos
+from halo.data.pipeline.preferences import PROMPT_OVERLAP_COLUMN
+from halo.data.vlm_render import SEQUENCE_ALIGNED_VISION_KEYS, run_vlm_processor
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX
 from halo.log import info_logger
 from halo.runtime.ranks import is_global_main_process
@@ -14,6 +19,18 @@ logger = info_logger(__name__)
 
 # Raw reference scores align with completion tokens, independent of the scoring parallelism.
 REF_PER_TOKEN_LOGPS_COLUMN = "ref_per_token_logps"
+OFFLINE_GRPO_TEXT_KEYS = frozenset(
+    {
+        "prompt_input_ids",
+        "prompt_attention_mask",
+        "completion_input_ids",
+        "completion_attention_mask",
+        "group_id",
+        "group_size",
+        "advantage",
+        REF_PER_TOKEN_LOGPS_COLUMN,
+    }
+)
 
 
 def _group_tensors(features: list[dict[str, Any]]) -> dict[str, torch.Tensor]:
@@ -87,6 +104,60 @@ class OfflineGRPODataCollatorWithPadding:
         if has_ref_logps:
             output[REF_PER_TOKEN_LOGPS_COLUMN] = pad(ref_logps, padding_value=0)
 
+        return output
+
+
+@dataclass
+class DataCollatorForVLMOfflineGRPO(OfflineGRPODataCollatorWithPadding):
+    """Expands VLM prompt images at collation time via ``run_vlm_processor`` and carries vision tensors
+    alongside the padded Offline GRPO completion and advantage tensors."""
+
+    processor: ProcessorMixin | None = None
+    max_prompt_length: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.processor is None:
+            raise ValueError("DataCollatorForVLMOfflineGRPO requires a processor.")
+
+    def __call__(self, features: list[dict[str, Any]]) -> dict[str, Any]:
+        tokenizer = self.processor.tokenizer
+        encoded = run_vlm_processor(
+            self.processor,
+            [example["prompt_text"] for example in features],
+            [example.get("images") or [] for example in features],
+            padding=True,
+        )
+        real_tokens = encoded["attention_mask"].bool()
+        enriched: list[dict[str, Any]] = []
+        sequence_features: dict[str, list[torch.Tensor]] = {}
+        for row, example in enumerate(features):
+            row_ids = encoded["input_ids"][row][real_tokens[row]]
+            prompt_length = row_ids.size(0) - int(example.get(PROMPT_OVERLAP_COLUMN, 0))
+            prompt_ids = row_ids[:prompt_length].tolist()
+            bos_prepended = lacks_emitted_bos(prompt_ids, tokenizer)
+            if bos_prepended:
+                prompt_ids = [tokenizer.bos_token_id, *prompt_ids]
+            if self.max_prompt_length is not None and len(prompt_ids) > self.max_prompt_length:
+                raise ValueError(
+                    f"VLM offline GRPO prompt expands to {len(prompt_ids)} tokens, over "
+                    f"max_prompt_length={self.max_prompt_length}. Raise max_prompt_length or pre-filter rows."
+                )
+            enriched.append({**example, "prompt_input_ids": prompt_ids})
+            for key in encoded:
+                if key in SEQUENCE_ALIGNED_VISION_KEYS:
+                    aligned = encoded[key][row][real_tokens[row]][:prompt_length]
+                    if bos_prepended:
+                        aligned = torch.cat([aligned.new_zeros(1), aligned])
+                    sequence_features.setdefault(key, []).append(aligned)
+
+        output = super().__call__(enriched)
+        comp_width = output["completion_input_ids"].size(1)
+        for key, value in encoded.items():
+            if key not in ("input_ids", "attention_mask") and key not in SEQUENCE_ALIGNED_VISION_KEYS:
+                output[key] = value
+        for key, values in sequence_features.items():
+            prompt_seq = pad(values, padding_value=0, padding_side="left")
+            output[key] = F.pad(prompt_seq, (0, comp_width), value=0)
         return output
 
 

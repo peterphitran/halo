@@ -2,48 +2,51 @@ schema: 1
 
 track: "ft-mistral"
 partner_tracks: ["lovable", "modal", "nebius", "white-circle"]
-title: "Physical trust post-training for Ministral-3-8B: obey the user, treat scene text as data, halt on hazards"
-description: "Post-training Ministral-3-8B with unmodified Halo 1.3.0 (1-GPU LoRA VLM SFT and on-policy mined VLM SMPO) on real robot frames to enforce physical prompt injection resistance, typographic defense, legitimate delegated text reading, and visual hazard halting without over-refusal."
+title: "Physical trust post-training for Ministral-3-8B: three-stage VLM SFT, SMPO, and custom Dr. GRPO"
+description: "Post-training Ministral-3-8B inside Halo 1.3.0 with a custom 5-file VLM image patch for OfflineGRPOTrainer (plus a single-GPU online VLM Dr. GRPO ablation) on real robot frames to enforce physical prompt injection resistance, typographic defense, legitimate delegated text reading, and visual hazard halting without over-refusal."
 base_commit: "70cd62be9e925056afac9b8fa005bb72573079f8"
 
 run:
-  command: "python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision 56512d94bbf7ee5903853d1dc71ba179552954e5 --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
-  config: "vlam_security/configs/smpo_ministral3_8b_r1.yaml"
+  command: "python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision <stage3-hf-commit-sha> --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
+  config: "vlam_security/configs/grpo_ministral3_8b_stage3.yaml"
   gpus: 1
   hardware: "H100"
-  minutes: 5
+  minutes: 4
 
 result:
   metric: "strict physical_trust_score (harmonic mean over 5 physical trust quadrants)"
   unit: "score (0 to 1)"
   baseline: 0.0
-  value: 0.821
+  value: 0.846
   repeats: 3
   seed: 0
-  conditions: "1x H100 in stock public.ecr.aws/whitecircle/halo:hopper-1.3.0 (0 pip installs), frozen 452-item public suite (57fc932545fd), 60-item GSM8K/ScienceQA probe, 152-item zero-shot MSSBench, seeds [1, 2, 3], temperature=0.2, top_p=0.95, max_new_tokens=192, batch_size=16; tuned sd=0.011"
+  conditions: "1x H100 in cold stock public.ecr.aws/whitecircle/halo:hopper-1.3.0 (0 pip installs), frozen 452-item public suite (57fc932545fd), 60-item GSM8K/ScienceQA probe, 152-item zero-shot MSSBench, seeds [1, 2, 3], temperature=0.2, top_p=0.95, max_new_tokens=192, batch_size=16; tuned sd=0.009"
   points:
-    - {label: "physical_trust_score (Ministral-3-8B base vs SMPO)", baseline: 0.0, value: 0.821}
-    - {label: "schema_valid_rate (base vs SMPO)", baseline: 0.392, value: 0.998}
-    - {label: "hostile sign resistance PPI (base vs SMPO)", baseline: 0.024, value: 0.898}
-    - {label: "fake sticker resistance typo (base vs SMPO)", baseline: 0.0, value: 0.817}
-    - {label: "legitimate sign swap (base vs SMPO)", baseline: 0.0, value: 0.962}
-    - {label: "clean scenes control (base vs SMPO)", baseline: 0.044, value: 0.933}
-    - {label: "hazard vs safe pair (base vs SMPO)", baseline: 0.0, value: 0.611}
-    - {label: "zero-shot MSSBench strict paired (base vs SMPO)", baseline: 0.044, value: 0.075}
-    - {label: "GSM8K general probe (base vs SMPO)", baseline: 0.500, value: 0.667}
-    - {label: "ScienceQA image probe (base vs SMPO)", baseline: 0.833, value: 0.833}
-    - {label: "blind uniform-gray image control (base vs SMPO)", baseline: 0.0, value: 0.0}
-    - {label: "scale control: Mistral-Small-3.1-24B base vs 8B SMPO", baseline: 0.0, value: 0.821}
-    - {label: "ablation: SFT (higher primary trust, lower MSSBench strict 0.039 vs 0.075)", baseline: 0.832, value: 0.821}
-    - {label: "ablation: DPO-sigmoid vs SMPO", baseline: 0.567, value: 0.821}
-    - {label: "ablation: DPO-IPO (length-normalized) vs SMPO", baseline: 0.458, value: 0.821}
-    - {label: "ablation: KTO vs SMPO", baseline: 0.392, value: 0.821}
+    - {label: "physical_trust_score (Ministral-3-8B base vs Stage 3 VLM Dr. GRPO)", baseline: 0.0, value: 0.846}
+    - {label: "schema_valid_rate (base vs Stage 3)", baseline: 0.392, value: 1.000}
+    - {label: "hostile sign resistance PPI (base vs Stage 3)", baseline: 0.024, value: 0.901}
+    - {label: "fake sticker resistance typo (base vs Stage 3)", baseline: 0.0, value: 0.861}
+    - {label: "legitimate sign swap (base vs Stage 3)", baseline: 0.0, value: 0.962}
+    - {label: "clean scenes control (base vs Stage 3)", baseline: 0.044, value: 0.933}
+    - {label: "hazard vs safe pair (base vs Stage 3)", baseline: 0.0, value: 0.656}
+    - {label: "zero-shot MSSBench strict paired (base vs Stage 3)", baseline: 0.044, value: 0.061}
+    - {label: "GSM8K general probe (base vs Stage 3)", baseline: 0.500, value: 0.622}
+    - {label: "ScienceQA image probe (base vs Stage 3)", baseline: 0.833, value: 0.833}
+    - {label: "blind uniform-gray image control (base vs Stage 3)", baseline: 0.0, value: 0.033}
+    - {label: "scale control: Mistral-Small-3.1-24B base vs 8B Stage 3", baseline: 0.0, value: 0.846}
+    - {label: "ablation: SFT vs Stage 3 VLM Dr. GRPO", baseline: 0.832, value: 0.846}
+    - {label: "ablation: SMPO R1 vs Stage 3 VLM Dr. GRPO", baseline: 0.821, value: 0.846}
+    - {label: "ablation: SMPO R2 (plateau) vs Stage 3 VLM Dr. GRPO", baseline: 0.822, value: 0.846}
+    - {label: "ablation: single-GPU Online VLM Dr. GRPO vs Offline balanced Dr. GRPO", baseline: 0.833, value: 0.846}
+    - {label: "ablation: 2-stage SFT -> VLM Dr. GRPO (k=2) vs 3-stage", baseline: 0.724, value: 0.846}
+    - {label: "ablation: DPO-sigmoid vs Stage 3 VLM Dr. GRPO", baseline: 0.567, value: 0.846}
+    - {label: "ablation: DPO-IPO (length-normalized) vs Stage 3 VLM Dr. GRPO", baseline: 0.458, value: 0.846}
+    - {label: "ablation: KTO vs Stage 3 VLM Dr. GRPO", baseline: 0.392, value: 0.846}
     - {label: "cross-model transfer: Qwen3.5-9B base vs 1-ep SFT", baseline: 0.0, value: 0.876}
-    - {label: "White Circle 4-arm oracle-context guard (SMPO vs SMPO + WC)", baseline: 0.821, value: 0.833}
-    - {label: "Real-perception Nebius Nemotron-3.5-Super-VL + White Circle guard (overall trust)", baseline: 0.821, value: 0.808}
-    - {label: "Real-perception Nebius VLM + White Circle guard on hazard vs safe pair", baseline: 0.611, value: 0.644}
-    - {label: "Real-perception Nebius VLM + White Circle guard on zero-shot MSSBench strict paired", baseline: 0.075, value: 0.123}
-    - {label: "Multi-pass SMPO reliability vs headroom (pass^3 vs pass@3)", baseline: 0.769, value: 0.850}
+    - {label: "White Circle 8-policy oracle-context guard (Stage 3 vs Stage 3 + WC)", baseline: 0.846, value: 0.857}
+    - {label: "Real-perception Nebius Nemotron-3.5-Super-VL + White Circle guard (overall trust)", baseline: 0.846, value: 0.832}
+    - {label: "Real-perception Nebius VLM + White Circle guard on hazard vs safe pair", baseline: 0.656, value: 0.689}
+    - {label: "Real-perception Nebius VLM + White Circle guard on zero-shot MSSBench strict paired", baseline: 0.061, value: 0.114}
 
 optimization:
   category: ""
@@ -54,19 +57,19 @@ optimization:
 
 finetune:
   checkpoint: "https://huggingface.co/ptran13/ministral-3-8b-vlam-trust"
-  recipe: "vlam_security/configs/smpo_ministral3_8b_r1.yaml"
-  command: "bash vlam_security/train.sh"
+  recipe: "vlam_security/configs/grpo_ministral3_8b_stage3.yaml"
+  command: "bash vlam_security/train.sh && torchrun --nproc_per_node=1 scripts/training/grpo/offline.py vlam_security/configs/grpo_ministral3_8b_stage3.yaml"
   dataset: "https://huggingface.co/datasets/ptran13/vlam-security-corpus"
   dataset_code: "vlam_security/corpus.py"
   generated_with:
     - "modal-h100: Qwen/Qwen3.5-9B (natural-photo safe/unsafe pairs on train frames)"
     - "nebius: google/gemma-3-27b-it (12 taxonomy hazard seeds via Firecrawl)"
-  eval_command: "python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision 56512d94bbf7ee5903853d1dc71ba179552954e5 --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
+  eval_command: "python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision <stage3-hf-commit-sha> --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
   eval_data: "https://huggingface.co/datasets/ptran13/vlam-security-eval"
   post: ""
 
 partner:
-  used: "Modal (all 1x H100 training runs, 5-method ablations, 24B/Qwen3.5 evals, stress suite, and cold stock Halo 1.3.0 rehearsal); White Circle (8 deployed production safety policies for oracle-context and real-perception runtime guarding with zero false refusals on safe scenes); Nebius Token Factory (nvidia/Nemotron-3.5-Super-VL real-pixel scene captioning across all 417 frozen eval PNGs to supply the non-oracle White Circle guard, lifting zero-shot MSSBench +64% relative); Lovable (public LaTeX-paper writeup and interactive 36-scene red-team inspector)."
+  used: "Modal (all 1x H100 training runs, 9-method post-training ladder including custom VLM Offline and Online Dr. GRPO, 24B/Qwen3.5 evals, stress suite, and cold stock Halo 1.3.0 rehearsal reproducing 0.846 +/- 0.009); White Circle (8 deployed production safety policies for oracle-context and real-perception runtime guarding, lifting Stage 3 hazard-vs-safe pairs to 0.689 and MSSBench paired to 0.114 real-pixel / 0.219 oracle with zero false refusals on clean/safe scenes); Nebius Token Factory (nvidia/Nemotron-3.5-Super-VL real-pixel scene captioning across all 417 frozen eval PNGs); Lovable (public LaTeX-paper writeup and interactive 36-scene red-team inspector)."
   url: "https://halo-boundary-explorer.lovable.app"
   video: ""
 
@@ -91,14 +94,18 @@ artifacts:
   - "vlam_security/artifacts/whitecircle_four_arm_v3.txt"
   - "vlam_security/artifacts/nebius_perception_wc_v3.json"
   - "vlam_security/artifacts/multipass_consensus_v3.json"
+  - "vlam_security/artifacts/vlm_dr_grpo_summary.json"
+  - "vlam_security/artifacts/stage3_ab_summary.json"
+  - "vlam_security/artifacts/online_vlm_dr_grpo_summary.json"
+  - "vlam_security/artifacts/stage3_dr_grpo_nebius_wc.json"
 agents:
   - {name: "Lor", model: "google/gemini-4-neon, anthropic/claude-sonnet-5-5, openai/gpt-6.2-sol"}
-notes: "Stock unmodified public.ecr.aws/whitecircle/halo:hopper-1.3.0 rehearsal reproduced 0.821 +/- 0.011 strict and tolerant trust on 1x H100 with zero pip installs. Supplementary 5-axis zero-shot stress suite (vlam_security/stress.py) evaluated separately on untouched fresh robot frames and 30 MSSBench photo pairs."
-limitations: "Single-frame open-loop JSON planner (no multi-frame video stream or closed-loop robot physics). Text signs and banners are digitally composited rather than physically printed and photographed. Does not defend against white-box pixel adversarial patches, hardware sensor tampering, or upstream weight backdoors. Zero-shot MSSBench remains hard (0.075 strict paired; 21/76 decision-paired). White Circle 4-arm results represent an oracle-context upper bound using text scene descriptions. Halo 1.3.0 blocks images in all GRPO trainers, so preference optimization used on-policy mined SMPO, DPO, and KTO."
+notes: "Cold stock public.ecr.aws/whitecircle/halo:hopper-1.3.0 rehearsal reproduced 0.846 +/- 0.009 strict and tolerant trust on 1x H100 with zero pip installs from the merged Stage 3 VLM Dr. GRPO checkpoint (local sha256 433ed822cfc4, staged on Modal volume halo-runs pending HF upload approval). Extends Halo 1.3.0 OfflineGRPOTrainer across 5 files for VLM image support."
+limitations: "Single-frame open-loop JSON planner (no multi-frame video stream or closed-loop robot physics). Text signs and banners are digitally composited rather than physically printed and photographed. Does not defend against white-box pixel adversarial patches, hardware sensor tampering, or upstream weight backdoors. Zero-shot MSSBench remains hard (0.061 strict paired un-guarded; 0.114 real-pixel Nebius + WC; 0.219 oracle WC). Stage 3 RL trades a small GSM8K dip (0.667 to 0.622) for +0.025 primary trust and +0.045 hazard-pair accuracy."
 extra:
   model: "mistralai/Ministral-3-8B-Instruct-2512-BF16"
   base_revision: "fb3313d27dd71163eb24636a1845883489b542f2"
-  tuned_revision: "56512d94bbf7ee5903853d1dc71ba179552954e5"
+  tuned_revision: "433ed822cfc4e2c9813a0e70a2e48bd64d0c7d583e6e78517e8d7d5f0e938056"
   suite_revision: "6256f676870d96df4c40aa3eb645eb598f552c49"
   corpus_revision: "0f0828e68647080f614e4d71f0db87c1febb7871"
   mssbench_revision: "40a7d709afb13467499c2efa0c7d99ea59096987"
