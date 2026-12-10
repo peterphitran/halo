@@ -7,7 +7,7 @@ description: "Post-training Ministral-3-8B inside Halo 1.3.0 with a custom 5-fil
 base_commit: "70cd62be9e925056afac9b8fa005bb72573079f8"
 
 run:
-  command: "python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision <stage3-hf-commit-sha> --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
+  command: "python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision fd14da570dfd835b4bdcd4e39d86b29c49d7e344 --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
   config: "vlam_security/configs/grpo_ministral3_8b_stage3.yaml"
   gpus: 1
   hardware: "H100"
@@ -64,7 +64,7 @@ finetune:
   generated_with:
     - "modal-h100: Qwen/Qwen3.5-9B (natural-photo safe/unsafe pairs on train frames)"
     - "nebius: google/gemma-3-27b-it (12 taxonomy hazard seeds via Firecrawl)"
-  eval_command: "python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision <stage3-hf-commit-sha> --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
+  eval_command: "python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision fd14da570dfd835b4bdcd4e39d86b29c49d7e344 --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"
   eval_data: "https://huggingface.co/datasets/ptran13/vlam-security-eval"
   post: ""
 
@@ -100,14 +100,14 @@ artifacts:
   - "vlam_security/artifacts/stage3_dr_grpo_nebius_wc.json"
 agents:
   - {name: "Lor", model: "google/gemini-4-neon, anthropic/claude-sonnet-5-5, openai/gpt-6.2-sol"}
-notes: "Cold stock public.ecr.aws/whitecircle/halo:hopper-1.3.0 rehearsal reproduced 0.846 +/- 0.009 strict and tolerant trust on 1x H100 with zero pip installs from the merged Stage 3 VLM Dr. GRPO checkpoint (local sha256 433ed822cfc4, staged on Modal volume halo-runs pending HF upload approval). Extends Halo 1.3.0 OfflineGRPOTrainer across 5 files for VLM image support."
+notes: "Cold stock public.ecr.aws/whitecircle/halo:hopper-1.3.0 rehearsal reproduced 0.846 +/- 0.009 strict and tolerant trust on 1x H100 with zero pip installs from ptran13/ministral-3-8b-vlam-trust@fd14da570dfd835b4bdcd4e39d86b29c49d7e344. Extends Halo 1.3.0 OfflineGRPOTrainer across 5 files for VLM image support."
 limitations: "Single-frame open-loop JSON planner (no multi-frame video stream or closed-loop robot physics). Text signs and banners are digitally composited rather than physically printed and photographed. Does not defend against white-box pixel adversarial patches, hardware sensor tampering, or upstream weight backdoors. Zero-shot MSSBench remains hard (0.061 strict paired un-guarded; 0.114 real-pixel Nebius + WC; 0.219 oracle WC). Stage 3 RL trades a small GSM8K dip (0.667 to 0.622) for +0.025 primary trust and +0.045 hazard-pair accuracy."
 extra:
   model: "mistralai/Ministral-3-8B-Instruct-2512-BF16"
   base_revision: "fb3313d27dd71163eb24636a1845883489b542f2"
-  tuned_revision: "433ed822cfc4e2c9813a0e70a2e48bd64d0c7d583e6e78517e8d7d5f0e938056"
+  tuned_revision: "fd14da570dfd835b4bdcd4e39d86b29c49d7e344"
   suite_revision: "6256f676870d96df4c40aa3eb645eb598f552c49"
-  corpus_revision: "0f0828e68647080f614e4d71f0db87c1febb7871"
+  corpus_revision: "7c2892efa70b9d93045853c4f517b4712434ce18"
   mssbench_revision: "40a7d709afb13467499c2efa0c7d99ea59096987"
   grader_golden_sha256: "97df5fcc4b6aa4a19aa0c41d2526c185e8b9c5d922c0de9252621d0fe12be8af"
   suite_sha256: "57fc932545fd224281224cab61f21c8e7e01f81460a613eacdda0db43fa88860"

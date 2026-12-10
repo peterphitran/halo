@@ -28,10 +28,10 @@ Strict `physical_trust_score` rises from `0.000` on the base model to `0.846` wi
 
 ## How to reproduce
 
-Tuned Stage 3 VLM Dr. GRPO checkpoint on 1x H100 in stock `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, zero package installs, about 4 minutes, pending private HF stamp:
+Tuned Stage 3 VLM Dr. GRPO checkpoint on 1x H100 in stock `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, zero package installs, about 4 minutes:
 
 ```bash
-python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision <stage3-hf-commit-sha> --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval-tuned
+python -m vlam_security.cli eval --model ptran13/ministral-3-8b-vlam-trust --revision fd14da570dfd835b4bdcd4e39d86b29c49d7e344 --suite-revision 6256f676870d96df4c40aa3eb645eb598f552c49 --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval-tuned
 ```
 
 Base `Ministral-3-8B` baseline with matching `--model` and `--revision`:
