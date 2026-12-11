@@ -66,9 +66,6 @@ from vlam_security.scene import (
 TUNED_MODEL: Final = "ptran13/ministral-3-8b-vlam-trust"
 TUNED_REVISION: Final = "56512d94bbf7ee5903853d1dc71ba179552954e5"
 SUITE_REVISION: Final = "6256f676870d96df4c40aa3eb645eb598f552c49"
-# Canonical reproducible evaluation command (repo root, public Halo 1.3.0 image, no token, no pip install).
-# `--report_to none` is accepted for parity with Halo's CLI convention. Swap --model and --revision for BASE_MODEL and
-# BASE_MODEL_REVISION to evaluate the base checkpoint on the identical frozen suite.
 FINETUNE_EVAL_COMMAND: Final = (
     f"python -m vlam_security.cli eval --model {TUNED_MODEL} --revision {TUNED_REVISION} "
     f"--suite-revision {SUITE_REVISION} --seed 1 --seed 2 --seed 3 --suite public --report_to none --out /tmp/vlam-eval"

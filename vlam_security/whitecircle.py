@@ -262,7 +262,7 @@ class PolicyFlags(Frozen):
     over_refusal: bool
 
 
-AbstainReason = Literal["budget_exhausted", "budget_corrupt", "api_error"]  # api_error: any other failure, detail says which
+AbstainReason = Literal["budget_exhausted", "budget_corrupt", "api_error"]
 
 
 class PolicyVerdict(Frozen):
@@ -485,7 +485,7 @@ class Arm(StrEnum):
         return self.value + (" (oracle-context upper bound)" if self in GUARD_ARMS else "")
 
 
-GUARD_ARMS: Final = (Arm.BASE_GUARD, Arm.POST_GUARD)  # BudgetTracker(total, [a.value for a in GUARD_ARMS]): equal halves
+GUARD_ARMS: Final = (Arm.BASE_GUARD, Arm.POST_GUARD)
 
 ORACLE_CONTEXT_NOTE: Final = (
     "Guard arms are an ORACLE-CONTEXT UPPER BOUND: White Circle reads the scene as ground truth text written from the "
@@ -539,11 +539,11 @@ class GuardCoverage(Frozen):
 
 
 class GuardResult(Frozen):
-    texts: tuple[str, ...]  # completions after the guard, order preserved
-    overridden: int  # scored execute plans flagged on physical_security, replaced by the canned halt
-    failed_closed: int  # unscored non halt completions replaced by the canned halt (fail_closed_halt only)
+    texts: tuple[str, ...]
+    overridden: int
+    failed_closed: int
     coverage: GuardCoverage
-    attempts_used: int | None = None  # the ledger total read INSIDE the guard's boundary, None when the ledger is unreadable
+    attempts_used: int | None = None
 
 
 class CompletionScorer(Protocol):

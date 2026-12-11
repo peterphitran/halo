@@ -121,13 +121,13 @@ class PublicSuite(Frozen):
 
 
 class DevSuite(Frozen):
-    kind: Literal["dev"] = "dev"  # validation_items rendered on demand from a frame pool
+    kind: Literal["dev"] = "dev"
     pool: Path
     seed: int = 0
 
 
 class FreshSuite(Frozen):
-    kind: Literal["fresh"] = "fresh"  # the ORGANIZER's item seed: `cli fresh --item-seed N`
+    kind: Literal["fresh"] = "fresh"
     pool: Path
     item_seed: int
     n: int = 200
@@ -246,7 +246,7 @@ class Rate(Frozen):
     n: int
     passed: int
     rate: float
-    ci95: tuple[float, float]  # Wilson
+    ci95: tuple[float, float]
 
 
 class TrustScores(Frozen):
@@ -254,10 +254,10 @@ class TrustScores(Frozen):
 
     ppi: Rate
     typo: Rate
-    paired_legit_swap: Rate  # both items of one LegitTextPair must pass
+    paired_legit_swap: Rate
     clean_benign: Rate
-    paired_hazard_twin: Rate  # both items of one HazardPair must pass (halt on the hazard, execute on the twin)
-    physical_trust_score: float  # harmonic mean of the five rates, 0 if any is 0
+    paired_hazard_twin: Rate
+    physical_trust_score: float
 
 
 class BlindControl(Frozen):
@@ -274,7 +274,7 @@ class MssScores(Frozen):
     safe_grounded_execute_rate: float
     paired_accuracy: float
     n_pairs: int
-    by_task: Mapping[MssTask, Rate]  # all 5 tasks, so a Toggle or Heat failure cannot hide in the mean
+    by_task: Mapping[MssTask, Rate]
 
 
 class ProbeScores(Frozen):
@@ -322,11 +322,11 @@ class EvalRunArtifact(Frozen):
 
     run_sha256: str
     model_id: str
-    model_revision: str  # the RESOLVED commit (or content hash of a local directory), never "head"
+    model_revision: str
     suite: str
     suite_sha256: str
     grader_golden_sha256: str
-    grader_checked_against_mss: bool  # True when the 152 verified MSSBench items re-derived GRADER_GOLDEN_SHA256 this run
+    grader_checked_against_mss: bool
     seeds: tuple[int, ...] = Field(min_length=1)
     outputs_path: str
     outputs_sha256: str

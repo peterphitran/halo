@@ -33,9 +33,9 @@ __all__ = [
     "model_revision_of",
 ]
 
-IMAGE_PLACEHOLDER: Final = "[IMG]"  # the Pixtral image token the Ministral 3 chat template writes once per image
+IMAGE_PLACEHOLDER: Final = "[IMG]"
 _SHA40: Final = r"^[0-9a-f]{40}$"
-Request = tuple[PromptBundle, bytes]  # (prompt, PNG bytes; b"" for a text only request). Nothing else crosses the seam.
+Request = tuple[PromptBundle, bytes]
 MultiRequest = tuple[PromptBundle, tuple[bytes, ...]]
 
 

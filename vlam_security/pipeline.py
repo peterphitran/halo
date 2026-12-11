@@ -49,7 +49,7 @@ _SHA40: Final = r"^[0-9a-f]{40}$"
 _SHA64: Final = r"^[0-9a-f]{64}$"
 Scalar = str | int | float | bool
 Method = Literal["sft", "preference/smpo"]
-Miner = Callable[[int, Path, Path], RoundManifest]  # (round number, merged model dir, rounds root) to the committed round
+Miner = Callable[[int, Path, Path], RoundManifest]
 BASE_MODEL: Final = "mistralai/Ministral-3-8B-Instruct-2512-BF16"
 BASE_MODEL_REVISION: Final = "fb3313d27dd71163eb24636a1845883489b542f2"
 BASE_MODEL_PIN_SHA256: Final = sha256_text(f"hf://models/{BASE_MODEL}@{BASE_MODEL_REVISION}")
@@ -69,10 +69,10 @@ class _TrainStage(_Model):
 
     kind: Literal["train"] = "train"
     method: Method
-    config: str  # repo relative YAML under vlam_security/configs
+    config: str
     name: str
-    dataset_config: str  # the config of CORPUS_REPO this stage trains on
-    init_from: str | None = None  # `name` of an earlier train stage whose merged directory is model_name_or_path
+    dataset_config: str
+    init_from: str | None = None
 
 
 class _MineStage(_Model):
@@ -81,7 +81,7 @@ class _MineStage(_Model):
 
     kind: Literal["mine"] = "mine"
     round: int
-    model: str  # `name` of the train stage whose merged directory feeds it
+    model: str
     push_config: str
 
 
@@ -225,7 +225,7 @@ class PipelineConfig:
     remine: bool = False
     lock_timeout_seconds: float | None = None
     on_write: Callable[[], None] = _noop
-    extra_overrides: Mapping[str, Scalar] = field(default_factory=dict)  # applied to EVERY training stage (a smoke run's max_steps)
+    extra_overrides: Mapping[str, Scalar] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.data_revision is not None and re.fullmatch(_SHA40, self.data_revision) is None:
@@ -253,9 +253,9 @@ class PipelineConfig:
 class StageResult(_Model):
     name: str
     status: Literal["skipped", "trained", "merged_only", "mined", "mine_skipped"]
-    digest: str  # the merge marker digest of a train stage, RoundManifest.digest() of a mined round, "" when mining is skipped
+    digest: str
     merged_dir: str | None = None
-    dataset_revision: str | None = None  # Hub commit, or the round digest of a mined dataset
+    dataset_revision: str | None = None
 
 
 class StageFailed(RuntimeError):
@@ -278,14 +278,12 @@ class PinProblem(RuntimeError):
 
 MERGE_MARKER: Final = "vlam_merge.json"
 TRAIN_DONE_MARKER: Final = "vlam_train_done.json"
-_TRAINER_STATE: Final = "trainer_state.json"  # halo.checkpoint.format.TRAINER_STATE_FILE: the completeness marker
+_TRAINER_STATE: Final = "trainer_state.json"
 _ADAPTER_WEIGHTS: Final = "adapter_model.safetensors"
 _ADAPTER_CONFIG: Final = "adapter_config.json"
 _ADAPTER_OPTIONAL: Final = ("training_provenance.json",)
 _STEP_DIR = re.compile(r"^checkpoint-(\d+)$")
 _DATASET_LINE = re.compile(r"^dataset:.*$", re.MULTILINE)
-# What Halo's `_validate_output_dir` (halo/entrypoints/run_setup.py) does not count as training state in a run directory:
-# the run log directory, the checkpointing plan record, filesystem probe files and reference cache parents.
 _HALO_IGNORED_NAMES: Final = frozenset({"log", "_halo_run_plan.json"})
 _HALO_IGNORED_PREFIXES: Final = (".halo_fs_probe_", "_reference_cache")
 
@@ -308,7 +306,7 @@ class _Binding(_Model):
 
 class _StageInputs(_Model):
     stage_name: str
-    parent_stage_digest: str  # BASE_MODEL_PIN_SHA256, or the parent's marker digest
+    parent_stage_digest: str
     dataset_digest: str
     recipe_sha256: str
 
@@ -334,7 +332,7 @@ class _TrainDone(_Model):
     stage_digest: str
     adapter_subdir: str
     adapter_files: tuple[str, ...]
-    adapter_sha256: str  # framed_sha256 over adapter_files
+    adapter_sha256: str
     adapter_tensors: int = Field(ge=1)
     dataset_tree_sha256: str
 
@@ -353,7 +351,7 @@ class _MergeMarker(_Model):
     source_adapter_sha256: str
     dataset_revision: str
     dataset_tree_sha256: str
-    merged_tree_sha256: str  # tree_sha256 of the merged directory without the marker
+    merged_tree_sha256: str
 
     def digest(self) -> str:
         return sha256_text(common.canonical_json(self.model_dump(mode="json")))
@@ -746,7 +744,7 @@ def _merge(resolved: _Resolved, adapter: _VerifiedAdapter, tree: str, cfg: Pipel
     if after.sha256 != adapter.proof.sha256:
         shutil.rmtree(tmp, ignore_errors=True)
         raise StageCorrupt(f"{resolved.stage.name}: the adapter changed while it was merged")
-    compute_model_dir_sha256(tmp)  # the merged directory must be loadable weights plus config, or this raises
+    compute_model_dir_sha256(tmp)
     marker = _MergeMarker(
         stage_digest=resolved.inputs.digest(), adapter_subdir=adapter.done.adapter_subdir, source_adapter_sha256=adapter.proof.sha256,
         dataset_revision=resolved.binding.revision, dataset_tree_sha256=tree, merged_tree_sha256=tree_sha256(tmp, exclude={MERGE_MARKER}),

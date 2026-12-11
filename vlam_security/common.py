@@ -192,9 +192,6 @@ _datasets = datasets_module
 
 
 PARTNER_MODULES: Final = frozenset({"whitecircle", "partners"})
-# The ONLY functions of cli.py that may import a partner module, and only inside the function body: wc-bench, and everything
-# else that needs Firecrawl or White Circle (paraphrase, mine-round, the REMINE miner's pair filter). `cli eval`, `cli fresh`
-# and `cli run-pipeline` without REMINE never reach them.
 CLI_PARTNER_HANDLERS: Final = frozenset({"cli_wc_bench", "cli_partners"})
 MODULE_IMPORT_RULES: Final[Mapping[str, frozenset[str]]] = {
     "common": frozenset(),

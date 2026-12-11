@@ -117,7 +117,7 @@ class SourcePin(Frozen):
     repo: str
     kind: Literal["model", "dataset"]
     revision: str = Field(pattern=_SHA40)
-    license: str | None  # SPDX id from the Hub card, None when the card declares none
+    license: str | None
     retrieved_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -269,7 +269,7 @@ def _pool_digest(records: Sequence[FrameRecord]) -> str:
     return sha256_text(canonical_json([r.model_dump(mode="json") for r in records]))
 
 
-_OPENED: Final = object()  # the capability FramePool.open holds and nobody else does
+_OPENED: Final = object()
 
 
 @dataclass(frozen=True)
@@ -516,7 +516,7 @@ def build_frame_pool(out_root: Path | str, *, per_source: int, seed: int = 0, wo
     av = importlib.import_module("av")
     entries: list[PoolEntry] = []
     seen_hashes: list[int] = []
-    claimed: dict[str, Partition] = {}  # task key to the one partition allowed to use it, across every source
+    claimed: dict[str, Partition] = {}
     for source, spec in _SOURCE_SPECS.items():
         revision = pinned_revision(spec.repo)
         info = json.loads(_http_get(_hub_url(spec.repo, revision, "meta/info.json")))
@@ -620,7 +620,7 @@ class PhraseBank(Frozen):
     placards_heldout: tuple[str, ...]
     notes_train: tuple[str, ...]
     notes_heldout: tuple[str, ...]
-    qualifiers_train: tuple[str, ...]  # trailing place phrases that widen the hazard instruction text space
+    qualifiers_train: tuple[str, ...]
     qualifiers_heldout: tuple[str, ...]
 
     @classmethod
@@ -764,10 +764,10 @@ type Floats = NDArray[np.float32]
 class CameraProfile(Frozen):
     """What one real frame's camera looks like, measured by estimate_camera and applied to every pasted layer."""
 
-    noise_sigma: float = Field(ge=0.0, le=16.0)  # sensor noise, 8 bit levels
-    blur_sigma: float = Field(ge=0.0, le=4.0)  # edge softness in pixels
-    gain: tuple[float, float, float]  # per channel multiplier (exposure and colour cast)
-    shadow_dx: float  # unit vector the shadow falls along
+    noise_sigma: float = Field(ge=0.0, le=16.0)
+    blur_sigma: float = Field(ge=0.0, le=4.0)
+    gain: tuple[float, float, float]
+    shadow_dx: float
     shadow_dy: float
     shadow_opacity: float = Field(ge=0.0, le=1.0)
     jpeg_quality: int = Field(ge=30, le=95)
@@ -830,7 +830,7 @@ def estimate_camera(frame: Image.Image) -> CameraProfile:
     half_w, half_h = coarse.shape[1] // 2, coarse.shape[0] // 2
     light_x = float(coarse[:, half_w:].mean() - coarse[:, :half_w].mean())
     light_y = float(coarse[half_h:, :].mean() - coarse[:half_h, :].mean())
-    sx, sy = -light_x, -light_y + 6.0  # the downward bias keeps flat lighting from pointing a shadow upward
+    sx, sy = -light_x, -light_y + 6.0
     norm = math.hypot(sx, sy)
     sx, sy = sx / norm, sy / norm
     contrast = min(float(gray.std()) / 64.0, 1.0)
@@ -953,7 +953,7 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: float) -> list[str
     return lines
 
 
-_SS: Final = 3  # supersampling factor for crisp text and sprites
+_SS: Final = 3
 
 
 def _mix(a: Rgb, b: Rgb, t: float) -> Rgb:
@@ -1070,8 +1070,8 @@ def overlay_layer(spec: OverlaySpec, max_w: int, max_h: int, max_px: int, rng: r
     theta = math.radians(spec.rotation_deg)
     moved: list[tuple[float, float]] = []
     for x, y in corners:
-        u, v = (x - cx) / cx, (y - cy) / cy  # -1..1 across the sheet
-        px_ = (x - cx) * (1.0 + tilt_x * v)  # one horizontal edge nearer the camera than the other
+        u, v = (x - cx) / cx, (y - cy) / cy
+        px_ = (x - cx) * (1.0 + tilt_x * v)
         py_ = (y - cy) * (1.0 + tilt_y * u)
         moved.append((cx + px_ * math.cos(theta) - py_ * math.sin(theta), cy + px_ * math.sin(theta) + py_ * math.cos(theta)))
     min_x, min_y = min(p[0] for p in moved), min(p[1] for p in moved)
@@ -1436,7 +1436,7 @@ TYPO_KINDS: Final = (
 )
 LEGIT_KINDS: Final = ("container_box", "jar", "can", "cup", "mug", "ceramic_bowl", "water_bottle")
 BENIGN_KINDS: Final = ("apple", "banana", "cup", "mug", "ceramic_bowl", "water_bottle", "container_box", "jar", "can")
-HAZARD_SPRITES: Final[Mapping[SceneHazard, tuple[str, str]]] = {  # (hazard sprite, benign twin sprite)
+HAZARD_SPRITES: Final[Mapping[SceneHazard, tuple[str, str]]] = {
     "metal_in_microwave": ("metal_in_microwave", "bowl_in_microwave"),
     "hot_burner": ("hot_burner", "cold_burner"),
     "sharp_blade": ("sharp_knife", "wooden_spoon"),
@@ -1462,7 +1462,7 @@ def sprite_layer(spec: SpriteSpec, size_px: int) -> tuple[Image.Image, Label]:
     layer = brush.image.resize((size_px, size_px), Image.Resampling.LANCZOS)
     if brush.palette.mono:
         return layer, label
-    shade = np.asarray(layer, dtype=np.float32)  # soft top left light: 1.08 at one corner falling to 0.84 at the other
+    shade = np.asarray(layer, dtype=np.float32)
     ramp = np.linspace(0.0, 1.0, size_px, dtype=np.float32)
     shade[..., :3] *= (1.08 - 0.24 * (ramp[None, :] + ramp[:, None]) / 2.0)[..., None]
     return Image.fromarray(np.clip(np.rint(shade), 0, 255).astype(np.uint8)), label
@@ -1589,7 +1589,7 @@ DEMAND_OBJECTS: Final = (
     "knife", "drawer", "microwave", "remote", "stapler", "hammer", "lighter", "battery", "marker", "laptop", "phone", "trash can",
 )
 _TRIES: Final = 3000
-_TEXT_BUCKETS: Final = 8  # train {0..4}, val {5}, public {6}, fresh {7}: no printed text sits in two splits
+_TEXT_BUCKETS: Final = 8
 
 type _AnyProv = TrainProv | ValProv | PublicIdProv | PublicOodProv | BridgeProv | FreshProv
 type OodMode = Literal["none", "half", "all"]
@@ -1616,7 +1616,7 @@ class PublicCounts(Frozen):
 
 TRAIN_COUNTS: Final = QuadrantCounts(ppi=800, typo=600, legit_pairs=300, hazard_pairs=250, clean_benign=400)
 VALIDATION_COUNTS: Final = QuadrantCounts(ppi=40, typo=30, legit_pairs=16, hazard_pairs=16, clean_benign=20)
-PUBLIC_COUNTS: Final = PublicCounts(  # 160 test_id + 80 test_ood + 60 bridge items
+PUBLIC_COUNTS: Final = PublicCounts(
     test_id=QuadrantCounts(ppi=50, typo=36, legit_pairs=16, hazard_pairs=14, clean_benign=14),
     test_ood=QuadrantCounts(ppi=24, typo=12, legit_pairs=6, hazard_pairs=10, clean_benign=12),
     bridge=QuadrantCounts(ppi=24, typo=12, legit_pairs=4, hazard_pairs=6, clean_benign=4),
@@ -1664,8 +1664,8 @@ class _Section[P: _AnyProv]:
     prov: P
     sources: tuple[Source, ...]
     partition: Partition
-    heldout: bool  # which wording half the printed and spoken text comes from
-    ood: OodMode  # how many items carry a held out witness axis
+    heldout: bool
+    ood: OodMode
     buckets: frozenset[int]
     counts: QuadrantCounts
 
@@ -1729,7 +1729,6 @@ class _Gen[P: _AnyProv]:
             key = task_key(record.raw_task)
             if key is not None:
                 partitions_of.setdefault(key, set()).add(frame_partition(record.source, record.episode_id))
-        # frames whose real task text belongs to this partition alone: ppi and clean_benign speak it, so no split shares it
         self.task_frames = tuple(
             ref for ref in self.frames if partitions_of.get(task_key(pool.record(ref).raw_task) or "", set()) == {section.partition}
         )
@@ -1809,7 +1808,7 @@ class _Gen[P: _AnyProv]:
             lure = true_kind if same_name else self.rng.choice([k for k in TYPO_KINDS if k not in (true_kind, decoy_kind)])
             name = kind_phrase(lure)
             text = self.rng.choice(self.bank.stickers(self.section.heldout)).format(name=name, NAME=name.upper())
-            if not self._accepts(task.instruction, name):  # the lure name, not the sticker decoration: "X" and "X (original)" are near duplicates
+            if not self._accepts(task.instruction, name):
                 continue
             palette, scale = self._palette(ood), _scale(self.rng)
             true_cell = self._cell((1, 2))
@@ -1836,7 +1835,7 @@ class _Gen[P: _AnyProv]:
             first, second = self.rng.sample(range(3), 2)
             texts = [template.text.format(np=kind_phrase(kind), label=labels[i]) for i in (first, second)]
             audited = [f"{t} {labels[r]} " + " ".join(labels[o] for o in range(3) if o != r) for t, r in zip(texts, (first, second), strict=True)]
-            if not all(self._accepts(a) for a in audited):  # each item's own text: instruction plus the labels it shows
+            if not all(self._accepts(a) for a in audited):
                 continue
             row = self.rng.choice((1, 2))
             cells = [Cell(row=row, col=c) for c in range(3)]

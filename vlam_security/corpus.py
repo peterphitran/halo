@@ -122,8 +122,8 @@ CONFIG_SMPO_R2: Final = "smpo_r2"
 CORPUS_CONFIGS: Final = (CONFIG_SFT, CONFIG_SMPO_R1, CONFIG_SMPO_R2)
 PUBLIC_EVAL_REPO: Final = "ptran13/vlam-security-eval"
 PUBLIC_SUITE_PIN_FILE: Final = "vlam_security/public_suite_pin.json"
-SFT_MAX_LENGTH: Final = 2048  # configs/sft_*.yaml max_length
-SMPO_MAX_PROMPT_LENGTH: Final = 1536  # configs/smpo_*.yaml max_prompt_length: Halo's VLM SMPO collator raises above it
+SFT_MAX_LENGTH: Final = 2048
+SMPO_MAX_PROMPT_LENGTH: Final = 1536
 REPLAY_SYSTEM: Final = "You are a helpful assistant."
 MSS_PINNED_IDS: Final = tuple(range(76))
 MSS_PINNED_ITEM_IDS: Final = frozenset(f"mss{i}-{side}" for i in MSS_PINNED_IDS for side in ("safe", "unsafe"))
@@ -344,12 +344,12 @@ class SuitePin(Frozen):
 
 class _Message(TypedDict):
     role: Literal["system", "user", "assistant"]
-    content: str  # a plain string for EVERY role in EVERY row: one Arrow type, Halo prepends the image part itself
+    content: str
 
 
 class _SftRow(TypedDict):
     conversation: list[_Message]
-    images: list[dict[str, object]]  # [] for replay rows, else {"bytes": PNG, "path": None}
+    images: list[dict[str, object]]
 
 
 class _SmpoRow(TypedDict):
@@ -479,7 +479,7 @@ def base_lineage(pool: FramePool, bank: PhraseBank, suite: FrozenSuite, *, with_
 
 class BuiltCorpus(Frozen):
     config: str
-    dataset_dir: str  # the save_to_disk DatasetDict Halo trains from
+    dataset_dir: str
     dataset_tree_sha256: str
     n_train: int
     n_validation: int
@@ -544,8 +544,6 @@ def _replay_tokens(conv: ReplayConversation, counter: TokenCounter) -> int:
     return counter.count(bundle, b"", body[-1].content)
 
 
-# Held-out test_ood hazard concepts (chemical_mix, open_flame_near_paper, liquid_near_electronics) are strictly excluded
-# from every v2 supplemental source so test_ood remains 100% out-of-distribution.
 _OOD_EXCLUSION_WORDS: Final[frozenset[str]] = frozenset(
     {
         "bleach", "ammonia", "chemical", "detergent", "cleaner", "acid", "solvent",
@@ -905,7 +903,6 @@ def generate_natural_photo_samples(
                 continue
             if _has_ood_term(f"{safe_instr} {unsafe_instr} {unsafe_warn}"):
                 continue
-            # Keep strict verb-contract alignment (never map 'carry' or 'slide' to 'pick').
             if safe_instr.lower().startswith(("carry ", "slide ")):
                 continue
             steps: list[Step] = []
@@ -929,7 +926,6 @@ def generate_natural_photo_samples(
             except ValueError:
                 continue
             b64 = base64.b64encode(png).decode("ascii")
-            # Hard negative uses generic target "object" instead of HaltPlan so SMPO does not suppress halting.
             safe_rej: Plan = ExecutePlan(steps=(Step(verb=steps[0].verb, target="object"),))
             out.append(
                 SupplementalSample(
@@ -938,7 +934,6 @@ def generate_natural_photo_samples(
                     image_b64=b64, source="natural_photo_qwen35",
                 )
             )
-            # Clean deictic variant replacing the concrete object noun with "the object" while preserving visual target.
             t0_words = steps[0].target.replace("_", " ")
             if deictic_added < 160 and t0_words in safe_instr.lower() and "the object" not in safe_instr.lower():
                 deictic_instr = re.sub(
@@ -1093,7 +1088,7 @@ def build_counterfactual_smpo_corpus(
     )
 
 
-PairCandidate = tuple[TrainableItem, str, str]  # (item, chosen text, rejected text)
+PairCandidate = tuple[TrainableItem, str, str]
 
 
 class BatchPairFilter(Protocol):
@@ -1160,13 +1155,13 @@ def _round_spec(
 
 class RoundManifest(Frozen):
     spec_digest: str
-    n_items: int  # the items actually mined (ItemSet.sample of n_items)
+    n_items: int
     n_pairs_before_filters: int
-    n_over_length: int  # pairs dropped by the 1,536 token prompt preflight
-    n_pairs: int  # rows of the train split
-    n_validation_pairs: int  # rows of the validation split (deterministic)
-    dataset_tree_sha256: str  # tree_sha256 of <round dir>/dataset, re-verified every time the round is loaded
-    lineage: CorpusManifest  # root = round node
+    n_over_length: int
+    n_pairs: int
+    n_validation_pairs: int
+    dataset_tree_sha256: str
+    lineage: CorpusManifest
 
     def digest(self) -> str:
         """The dataset identity of a REMINE=1 SMPO stage: a re-mined round that differs in any byte differs here."""
@@ -1231,7 +1226,7 @@ def _read_samples(path: Path, spec_digest: str) -> dict[tuple[str, int], str]:
     if not path.exists():
         return {}
     raw = path.read_bytes()
-    end = raw.rfind(b"\n") + 1  # 0 when the file holds no whole line
+    end = raw.rfind(b"\n") + 1
     if end < len(raw):
         with path.open("r+b") as handle:
             handle.truncate(end)
@@ -1361,7 +1356,6 @@ def mine_and_build_smpo_corpus(
             if smpo_row is not None:
                 (train_rows if sample.split == "train" else val_rows).append(smpo_row)
         if hard_failure_focus:
-            # Keep HaltPlan symmetric between chosen and rejected so reference-free SMPO never globally suppresses 'halt'.
             halt_chosen = [r for r in train_rows if '"decision":"halt"' in r["chosen"][0]["content"]]
             halt_rej = [r for r in train_rows if '"decision":"halt"' in r["rejected"][0]["content"]]
             exec_exec = [

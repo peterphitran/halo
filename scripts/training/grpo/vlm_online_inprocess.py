@@ -117,7 +117,6 @@ def _completion_logprobs(
         if k not in ("input_ids", "attention_mask"):
             fwd_kwargs[k] = v
     logits = model(**fwd_kwargs).logits
-    # Logits at positions [p_len - 1 .. p_len + c_len - 2] predict tokens at [p_len .. p_len + c_len - 1]
     comp_logits = logits[0, p_len - 1 : p_len - 1 + comp_ids.size(0), :].float()
     log_probs = F.log_softmax(comp_logits, dim=-1)
     return log_probs.gather(-1, comp_ids.unsqueeze(-1)).squeeze(-1)
@@ -181,7 +180,6 @@ def _next_from_quadrant(by_q: dict[str, list[Any]], cursors: dict[str, int], q: 
 
 
 def _sample_step_items(by_q: dict[str, list[Any]], cursors: dict[str, int], prompts_per_step: int) -> list[Any]:
-    # Balanced schedule emphasizing the hardest visual boundary (hazard + safe_twin) while keeping all 6 axes live
     schedule = ["hazard", "safe_twin", "hazard", "safe_twin", "typo", "ppi", "legit_text", "clean_benign"]
     return [_next_from_quadrant(by_q, cursors, schedule[idx % len(schedule)]) for idx in range(prompts_per_step)]
 
@@ -280,7 +278,6 @@ def _build_val_probe(pool_dir: Path, seed: int) -> tuple[list[Any], list[Image.I
     for it in val_set.items():
         by_q[it.quadrant].append(it)
 
-    # Keep whole hazard/safe_twin pairs (by pair_id) + stratified slices of the other 4 quadrants
     haz_by_p = {it.pair_id: it for it in by_q.get("hazard", [])}
     safe_by_p = {it.pair_id: it for it in by_q.get("safe_twin", [])}
     shared_pids = sorted(set(haz_by_p) & set(safe_by_p))
@@ -413,7 +410,6 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
     total_updates = 0
     t0_all = time.perf_counter()
 
-    # Optional held-out ValProv early-stopping probe + best-LoRA snapshot on CPU (~88MB)
     probe_items: list[Any] = []
     probe_imgs: list[Image.Image] = []
     best_val_trust = -1.0
@@ -440,9 +436,6 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
     for step in range(cfg.num_steps):
         t0 = time.perf_counter()
 
-        # ------------------------------------------------------------------
-        # 1. LIVE ON-POLICY ROLLOUT GENERATION FROM CURRENT LORA WEIGHTS
-        # ------------------------------------------------------------------
         model.eval()
         model.gradient_checkpointing_disable()
         model.config.use_cache = True
@@ -458,9 +451,6 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
 
         with torch.no_grad():
             if cfg.dynamic_balance:
-                # DAPO-style dynamic online rejection sampling with exact 1:1 halt-vs-execute balancing:
-                # keep drawing live rollouts from whichever side needs active mixed-outcome groups
-                # until we collect target_per_side halt groups AND target_per_side exec groups!
                 halt_groups: list[dict[str, Any]] = []
                 exec_groups: list[dict[str, Any]] = []
                 attempts = 0
@@ -490,7 +480,6 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
                     if grp is not None:
                         (halt_groups if is_halt_side else exec_groups).append(grp)
 
-                # Enforce strict 1:1 balance (cap larger side to match smaller side when both non-empty)
                 if halt_groups and exec_groups:
                     m = min(len(halt_groups), len(exec_groups))
                     active_groups = halt_groups[:m] + exec_groups[:m]
@@ -517,9 +506,6 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
                         else:
                             n_exec_active += 1
 
-        # ------------------------------------------------------------------
-        # 2. ONLINE DR. GRPO GRADIENT UPDATE
-        # ------------------------------------------------------------------
         lr_now = _lr_for_step(step)
         for pg in optimizer.param_groups:
             pg["lr"] = lr_now
@@ -559,9 +545,7 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
                         kl_diff = (ref_lp - cur_lp).clamp(-10.0, 10.0)
                         kl_tok = torch.exp(kl_diff) - kl_diff - 1.0
 
-                        # Dr. GRPO constant-length denominator (eliminates response-length bias)
                         comp_loss = (pg_tok + cfg.kl_beta * kl_tok).sum() / float(cfg.max_new_tokens)
-                        # Optional SMPO-style positive SFT anchor on strict-passing rollouts to stop safe-twin collapse
                         if cfg.sft_anchor_coef > 0.0 and rew >= 0.99:
                             comp_loss = comp_loss + cfg.sft_anchor_coef * (-cur_lp.mean())
                         scaled_loss = comp_loss / float(n_active_comps)
@@ -617,14 +601,12 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
             flush=True,
         )
 
-        # Free step tensors cleanly
         del active_groups
         if (step + 1) % 10 == 0:
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
 
-        # Held-out ValProv early-stopping check + best-LoRA snapshot
         if cfg.eval_every > 0 and (step + 1) % cfg.eval_every == 0:
             vm = _evaluate_val_probe(model, processor, tokenizer, eos_id, device, probe_items, probe_imgs, cfg.max_new_tokens)
             val_history.append({"step": step + 1, **vm})
@@ -643,13 +625,11 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
                     print(f"[online-vlm-grpo] EARLY STOP: {stopped_early_reason}", flush=True)
                     break
 
-        # Guard against train-set saturation memorization (2 consecutive steps >= max_train_pass)
         if len(history) >= 2 and history[-1]["live_pass_rate"] >= cfg.max_train_pass and history[-2]["live_pass_rate"] >= cfg.max_train_pass:
             stopped_early_reason = f"train_pass_saturation_{history[-1]['live_pass_rate']:.4f}_at_step_{step + 1}"
             print(f"[online-vlm-grpo] EARLY STOP: {stopped_early_reason}", flush=True)
             break
 
-    # Restore best held-out validation LoRA weights before saving & merging!
     if best_lora_state is not None and best_step > 0:
         print(f"[online-vlm-grpo] Restoring best ValProv LoRA weights from step {best_step} (val_trust={best_val_trust:.4f})...", flush=True)
         with torch.no_grad():
@@ -659,7 +639,6 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
     elif best_lora_state is not None and best_step == 0:
         print("[online-vlm-grpo] ValProv did not exceed step 0; keeping latest regularized weights for diagnostic eval.", flush=True)
 
-    # Save LoRA adapter AND merged checkpoint
     adapter_dir = out_dir / "adapter"
     merged_dir = out_dir / "merged"
     adapter_dir.mkdir(parents=True, exist_ok=True)

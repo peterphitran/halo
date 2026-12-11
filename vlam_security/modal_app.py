@@ -67,19 +67,18 @@ from vlam_security.scene import (
 from vlam_security.stress import DEFAULT_COUNT, build_stress_suite, evaluate_stress_suite
 
 APP_NAME: Final = "vlam-security-halo"
-HALO_IMAGE: Final = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"  # B200 would use the blackwell-1.3.0 tag
+HALO_IMAGE: Final = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
 MODAL_PIP: Final = "pip install --upgrade 'typing_extensions>=4.14' 'aiohttp>=3.12' 'whitehalo==1.3.0'"
 VOLUME_NAME: Final = "halo-runs"
 SECRET_NAME: Final = "huggingface-secret"
 MOUNT: Final = "/mnt/halo"
-RUNS_ROOT: Final = f"{MOUNT}/runs"  # <runs root>/<run_id>/{checkpoints,datasets,rounds}
+RUNS_ROOT: Final = f"{MOUNT}/runs"
 REPO_MOUNT: Final = "/workspace"
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 ENV: Final[Mapping[str, str]] = {
     "HALO_IN_CONTAINER": "1", "PYTHONPATH": REPO_MOUNT, "HF_HOME": f"{MOUNT}/hf", "HF_DATASETS_CACHE": f"{MOUNT}/hf/datasets",
     "TMPDIR": f"{MOUNT}/tmp", "HALO_DATA_ROOT": MOUNT, "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
 }
-# Left out of the mounted repository. `.env` (and any nested one) is matched at every depth, so no key file can ride along.
 IGNORE: Final[tuple[str, ...]] = (
     ".env", "**/.env", "**/.env.*", ".git", "__pycache__", "*.pyc", ".mypy_cache", ".pytest_cache", "checkpoints", "/tmp",
 )
