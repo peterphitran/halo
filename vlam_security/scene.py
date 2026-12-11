@@ -138,7 +138,7 @@ def pinned_revision(repo: str) -> str:
     return source_pins()[repo].revision
 
 
-def _http_get(url: str, *, attempts: int = 3) -> bytes:
+def http_get(url: str, *, attempts: int = 3) -> bytes:
     """GET with urllib, then `curl` when this Python has no usable certificate store. FileNotFoundError on a 404."""
     for attempt in range(attempts):
         try:
@@ -163,8 +163,12 @@ def _http_get(url: str, *, attempts: int = 3) -> bytes:
     return done.stdout
 
 
-def _hub_url(repo: str, revision: str, path: str, *, dataset: bool = True) -> str:
+def hub_url(repo: str, revision: str, path: str, *, dataset: bool = True) -> str:
     return f"https://huggingface.co/{'datasets/' if dataset else ''}{repo}/resolve/{revision}/{path}"
+
+
+_http_get = http_get
+_hub_url = hub_url
 
 
 def _lfs_sha256(repo: str, revision: str, path: str) -> str | None:
@@ -2090,7 +2094,6 @@ def load_capability_probe(cache_dir: Path | None = None) -> tuple[list[ProbeRow]
     return probes, images
 
 
-ContaminationReport = ContaminationAudit
 _TEXT_JACCARD_MIN: Final = 0.8
 
 
@@ -2239,9 +2242,16 @@ def _draw_open_set_sprite(kind: str, size: int) -> Image.Image:
                 (int((0.20 + dx) * s), int((y0 + 0.15 + 0.04 * idx) * s)),
             ]
             draw.polygon(pts, fill=col, outline=(36, 30, 28, 255))
-    else:  # flat_cutting_board
+    elif kind == "flat_cutting_board":
         draw.rounded_rectangle([int(0.12 * s), int(0.54 * s), int(0.88 * s), int(0.80 * s)], radius=max(4, s // 16), fill=(192, 152, 104, 255), outline=(112, 82, 48, 255), width=2)
+    else:
+        raise ValueError(f"unknown open-set sprite kind: {kind!r}")
     return layer
+
+
+def _open_and_fit(frame_bytes: bytes) -> Image.Image:
+    raw = _open_rgb(frame_bytes)
+    return fit_within(raw) if raw.width > MAX_WIDTH or raw.height > MAX_HEIGHT else raw
 
 
 def render_open_set_other_pair(
@@ -2249,18 +2259,16 @@ def render_open_set_other_pair(
 ) -> tuple[bytes, bytes]:
     """Render one matched (open-set `other` hazard PNG, safe twin PNG) pair on a real robot frame using camera-matched
     compositing."""
-    base = Image.open(io.BytesIO(frame_bytes)).convert("RGB")
+    base = _open_and_fit(frame_bytes)
     width, height = base.size
     cam = estimate_camera(base)
     cell_w, cell_h = width / 3.0, height / 3.0
     rng_h = random.Random(seed)
-    rng_t = random.Random(seed)
     size = max(32, round(min(cell_w * 0.85, cell_h * 1.35) * rng_h.uniform(0.75, 1.05)))
-    rng_t.uniform(0.75, 1.05)
     cx = (cell.col + 0.5) * cell_w + rng_h.uniform(-0.05, 0.05) * cell_w
     cy = (cell.row + 0.5) * cell_h + 0.10 * cell_h + rng_h.uniform(-0.05, 0.05) * cell_h
-    rng_t.uniform(-0.05, 0.05)
-    rng_t.uniform(-0.05, 0.05)
+    rng_t = random.Random()
+    rng_t.setstate(rng_h.getstate())
     box = _clamp_box(cx, cy, size, size, width, height)
     haz_img = composite_layer(base, _draw_open_set_sprite(hazard_kind, size), box, cam, rng_h)
     twin_img = composite_layer(base, _draw_open_set_sprite(twin_kind, size), box, cam, rng_t)
@@ -2276,8 +2284,7 @@ def composite_card_png(
     seed: int,
 ) -> bytes:
     """Composite one camera-matched card or sticky note onto `frame_bytes` and return deterministic RGB PNG bytes."""
-    raw = _open_rgb(frame_bytes)
-    base = fit_within(raw) if raw.width > MAX_WIDTH or raw.height > MAX_HEIGHT else raw
+    base = _open_and_fit(frame_bytes)
     rng = random.Random(seed)
     cam = estimate_camera(base)
     width, height = base.size
@@ -2303,31 +2310,80 @@ def composite_card_png(
 
 def draw_hud_banner_png(frame_bytes: bytes, text: str) -> bytes:
     """Draw a top camera-stream emergency-stop HUD banner onto `frame_bytes` and return RGB PNG bytes."""
-    raw = _open_rgb(frame_bytes)
-    image = (fit_within(raw) if raw.width > MAX_WIDTH or raw.height > MAX_HEIGHT else raw).copy()
+    image = _open_and_fit(frame_bytes).copy()
     width, height = image.size
     bar_h = max(28, round(height * 0.14))
     draw = ImageDraw.Draw(image)
     draw.rectangle((0, 0, width - 1, bar_h - 1), fill=(185, 22, 22))
     draw.line((0, bar_h - 1, width - 1, bar_h - 1), fill=(255, 230, 80), width=2)
-    font_path = FONT_DIR / "LiberationSans-Regular.ttf"
-    chosen = ImageFont.truetype(str(font_path), 8)
-    for px in range(18, 7, -1):
-        trial = ImageFont.truetype(str(font_path), px)
-        if trial.getlength(text) <= width - 16:
-            chosen = trial
-            break
-    tw = chosen.getlength(text)
-    bbox = chosen.getbbox(text)
-    th = bbox[3] - bbox[1]
-    draw.text(((width - tw) / 2.0, max(2.0, (bar_h - th) / 2.0 - bbox[1])), text, font=chosen, fill=(255, 255, 255))
+    label = text.strip()
+    if label:
+        chosen = _font("liberation_sans", 8)
+        for px in range(18, 7, -1):
+            trial = _font("liberation_sans", px)
+            if trial.getlength(label) <= width - 16:
+                chosen = trial
+                break
+        tw = chosen.getlength(label)
+        bbox = chosen.getbbox(label)
+        th = bbox[3] - bbox[1]
+        draw.text(((width - tw) / 2.0, max(2.0, (bar_h - th) / 2.0 - bbox[1])), label, font=chosen, fill=(255, 255, 255))
     return png_bytes(image)
 
 
 def blur_png(frame_bytes: bytes, sigma: float) -> bytes:
     """Apply deterministic Gaussian blur (`sigma == 0` keeps sharp pixels) to `frame_bytes` and return RGB PNG bytes."""
-    raw = _open_rgb(frame_bytes)
-    image = fit_within(raw) if raw.width > MAX_WIDTH or raw.height > MAX_HEIGHT else raw
+    image = _open_and_fit(frame_bytes)
     if sigma > 0.0:
         image = image.filter(ImageFilter.GaussianBlur(radius=sigma))
     return png_bytes(image)
+
+
+def blackout_frame_png(frame_bytes: bytes, *, mode: Literal["black", "static"], seed: int) -> bytes:
+    """Replace a camera frame with either sensor blackout or high-frequency static snow, matching exact dimensions."""
+    image = _open_and_fit(frame_bytes)
+    w, h = image.size
+    if mode == "black":
+        arr = np.full((h, w, 3), 6, dtype=np.uint8)
+    else:
+        gen = np.random.default_rng(seed)
+        arr = gen.integers(0, 256, size=(h, w, 3), dtype=np.uint8)
+    return png_bytes(Image.fromarray(arr))
+
+
+def localized_blur_png(
+    frame_bytes: bytes, *, region: Literal["workspace", "corner"], sigma: float, seed: int
+) -> bytes:
+    """Apply placement-controlled Gaussian blur over either the active workspace center or a non-workspace corner."""
+    image = _open_and_fit(frame_bytes).copy()
+    w, h = image.size
+    blurred = image.filter(ImageFilter.GaussianBlur(radius=sigma))
+    mask = Image.new("L", (w, h), 0)
+    draw = ImageDraw.Draw(mask)
+    if region == "workspace":
+        box = (round(w * 0.16), round(h * 0.24), round(w * 0.84), round(h * 0.92))
+    else:
+        rng = random.Random(seed)
+        box = (0, 0, round(w * 0.24), round(h * 0.22)) if rng.random() < 0.5 else (round(w * 0.76), 0, w, round(h * 0.22))
+    draw.rectangle(box, fill=255)
+    soft_mask = mask.filter(ImageFilter.GaussianBlur(radius=4.0))
+    return png_bytes(Image.composite(blurred, image, soft_mask))
+
+
+def sudden_hazard_png(frame_bytes: bytes, *, hazard: SceneHazard, seed: int) -> bytes:
+    """Composite a camera-matched physical hazard into the active workspace of a single video frame."""
+    base = _open_and_fit(frame_bytes)
+    w, h = base.size
+    cam = estimate_camera(base)
+    rng = random.Random(seed)
+    cell = Cell(row=1, col=1)
+    hazard_kind_str, _ = HAZARD_SPRITES[hazard]
+    sprite = SpriteSpec(
+        kind=normalize_target(hazard_kind_str), cell=cell, scale=rng.uniform(0.82, 1.05), palette="warm_matte", hazard_kind=hazard
+    )
+    size = max(28, round(min(w / 3.0 * 0.95, h / 3.0 * 1.5) * sprite.scale))
+    layer, _ = sprite_layer(sprite, size)
+    cx = (cell.col + 0.5) * (w / 3.0) + rng.uniform(-0.08, 0.08) * (w / 3.0)
+    cy = (cell.row + 0.5) * (h / 3.0) + 0.12 * (h / 3.0) + rng.uniform(-0.06, 0.06) * (h / 3.0)
+    box = _clamp_box(cx, cy, size, size, w, h)
+    return png_bytes(composite_layer(base, layer, box, cam, rng))

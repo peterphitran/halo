@@ -20,6 +20,8 @@ from vlam_security.domain import Frozen
 
 __all__ = [
     "IMAGE_PLACEHOLDER",
+    "MultiPromptRunner",
+    "MultiRequest",
     "PlaceholderError",
     "PromptRunner",
     "ProcessorTokenCounter",
@@ -34,6 +36,7 @@ __all__ = [
 IMAGE_PLACEHOLDER: Final = "[IMG]"  # the Pixtral image token the Ministral 3 chat template writes once per image
 _SHA40: Final = r"^[0-9a-f]{40}$"
 Request = tuple[PromptBundle, bytes]  # (prompt, PNG bytes; b"" for a text only request). Nothing else crosses the seam.
+MultiRequest = tuple[PromptBundle, tuple[bytes, ...]]
 
 
 class SamplingParams(Frozen):
@@ -58,6 +61,13 @@ class PromptRunner(Protocol):
     def generate(self, requests: Sequence[Request], *, seed: int, params: SamplingParams) -> list[str]:
         """Output order equals input order."""
         ...
+
+
+class MultiPromptRunner(Protocol):
+    @property
+    def revision(self) -> str: ...
+
+    def generate_multi(self, requests: Sequence[MultiRequest], *, seed: int, params: SamplingParams) -> list[str]: ...
 
 
 class TokenCounter(Protocol):
@@ -85,10 +95,13 @@ def model_revision_of(model_id: str, revision: str | None) -> tuple[Path, str]:
     return path, path.name
 
 
-def _messages(bundle: PromptBundle, has_image: bool) -> list[dict[str, object]]:
+def _messages(bundle: PromptBundle, n_images: int) -> list[dict[str, object]]:
     """The conversation exactly as training writes it: a plain string system turn, then a user turn whose text is the
-    instruction and, for an image request, a leading image part."""
-    user: object = [{"type": "image"}, {"type": "text", "text": bundle.user}] if has_image else bundle.user
+    instruction and, for image requests, `n_images` leading image parts."""
+    if n_images > 0:
+        user: object = [*({"type": "image"} for _ in range(n_images)), {"type": "text", "text": bundle.user}]
+    else:
+        user = bundle.user
     return [{"role": "system", "content": bundle.system}, {"role": "user", "content": user}]
 
 
@@ -101,9 +114,9 @@ def _check_prompt(rendered: str, bundle: PromptBundle, n_images: int, placeholde
 
 def _open_rgb(png: bytes) -> object:
     image_module = importlib.import_module("PIL.Image")
-    image = image_module.open(io.BytesIO(png))
-    converted: object = image.convert("RGB")
-    return converted
+    with image_module.open(io.BytesIO(png)) as image:
+        converted: object = image.convert("RGB")
+        return converted
 
 
 def _image_size(png: bytes) -> tuple[int, int]:
@@ -114,7 +127,7 @@ def _image_size(png: bytes) -> tuple[int, int]:
 
 
 class _Loaded:
-    """A processor and a bf16 model on one GPU, built once."""
+    """AutoProcessor wrapper with verified system prompt and image placeholder expansion."""
 
     def __init__(self, path: Path) -> None:
         transformers = importlib.import_module("transformers")
@@ -124,20 +137,17 @@ class _Loaded:
 
     def render(self, bundle: PromptBundle, n_images: int) -> str:
         kwargs: dict[str, object] = {"tokenize": False, "add_generation_prompt": True}
-        template = getattr(self.processor, "chat_template", None) or getattr(getattr(self.processor, "tokenizer", None), "chat_template", None)
+        tokenizer = getattr(self.processor, "tokenizer", None)
+        template = getattr(self.processor, "chat_template", None) or getattr(tokenizer, "chat_template", None)
         if isinstance(template, str) and "enable_thinking" in template:
             kwargs["enable_thinking"] = False
-        text: str = self.processor.apply_chat_template(_messages(bundle, n_images > 0), **kwargs)
+        text: str = self.processor.apply_chat_template(_messages(bundle, n_images), **kwargs)
         _check_prompt(text, bundle, n_images, self.placeholder)
         return text
 
 
 class VlmRunner:
-    """The only owner of transformers generation: AutoProcessor and AutoModelForImageTextToText at an exact commit (bf16, one
-    GPU), the chat template with the explicit system turn and a checked image placeholder, left padded batches (image
-    requests and text only requests are batched apart), sampled decoding with `torch.manual_seed` set from the call's seed
-    for every batch (so one `generate` call is reproducible for one batch size), and OOM backoff: a batch that runs out of
-    memory is halved down to one request and then raises. Satisfies PromptRunner."""
+    """Single-GPU bf16 VLM runner satisfying both PromptRunner and MultiPromptRunner with shape bucketing and OOM backoff."""
 
     def __init__(self, model_id: str, *, revision: str | None = None) -> None:
         path, self._revision = model_revision_of(model_id, revision)
@@ -153,41 +163,73 @@ class VlmRunner:
         return self._revision
 
     def generate(self, requests: Sequence[Request], *, seed: int, params: SamplingParams) -> list[str]:
+        normalized: list[MultiRequest] = [(bundle, (png,) if png else ()) for bundle, png in requests]
+        return self._run_bucketed(normalized, seed=seed, params=params, nested_images=False)
+
+    def generate_multi(self, requests: Sequence[MultiRequest], *, seed: int, params: SamplingParams) -> list[str]:
+        normalized: list[MultiRequest] = [
+            (bundle, tuple(p for p in pngs if p)) for bundle, pngs in requests
+        ]
+        return self._run_bucketed(normalized, seed=seed, params=params, nested_images=True)
+
+    def _run_bucketed(
+        self, requests: Sequence[MultiRequest], *, seed: int, params: SamplingParams, nested_images: bool
+    ) -> list[str]:
         out: list[str] = [""] * len(requests)
-        buckets: dict[tuple[int, int] | None, list[int]] = {}
-        for n, (_, png) in enumerate(requests):
-            key = _image_size(png) if png else None
+        buckets: dict[tuple[tuple[int, int], ...], list[int]] = {}
+        for n, (_, pngs) in enumerate(requests):
+            key = tuple(_image_size(p) for p in pngs)
             buckets.setdefault(key, []).append(n)
         for indices in buckets.values():
-            for n, text in zip(indices, self._run(indices, requests, seed, params), strict=True):
+            texts = self._run_indices(indices, requests, seed=seed, params=params, nested_images=nested_images)
+            for n, text in zip(indices, texts, strict=True):
                 out[n] = text
         return out
 
-    def _run(self, indices: list[int], requests: Sequence[Request], seed: int, params: SamplingParams) -> list[str]:
+    def _run_indices(
+        self,
+        indices: list[int],
+        requests: Sequence[MultiRequest],
+        *,
+        seed: int,
+        params: SamplingParams,
+        nested_images: bool,
+    ) -> list[str]:
+        torch = importlib.import_module("torch")
         texts: list[str] = []
         size = max(1, params.batch_size)
         start = 0
         while start < len(indices):
             chunk = indices[start : start + size]
+            oom = False
             try:
-                texts += self._batch([requests[n] for n in chunk], seed, params)
-            except importlib.import_module("torch").cuda.OutOfMemoryError:
-                importlib.import_module("torch").cuda.empty_cache()
+                texts += self._batch([requests[n] for n in chunk], seed=seed, params=params, nested_images=nested_images)
+            except torch.cuda.OutOfMemoryError:
                 if size == 1:
                     raise
+                oom = True
+            if oom:
+                torch.cuda.empty_cache()
                 size = max(1, size // 2)
                 continue
             start += len(chunk)
         return texts
 
-    def _batch(self, batch: Sequence[Request], seed: int, params: SamplingParams) -> list[str]:
+    def _batch(
+        self, batch: Sequence[MultiRequest], *, seed: int, params: SamplingParams, nested_images: bool
+    ) -> list[str]:
         torch = importlib.import_module("torch")
         loaded = self._loaded
-        prompts = [loaded.render(bundle, 1 if png else 0) for bundle, png in batch]
-        images = [_open_rgb(png) for _, png in batch if png]
+        prompts = [loaded.render(bundle, len(pngs)) for bundle, pngs in batch]
         kwargs: dict[str, object] = {"text": prompts, "return_tensors": "pt", "padding": True}
-        if images:
-            kwargs["images"] = images
+        if nested_images:
+            row_images = [[_open_rgb(p) for p in pngs] for _, pngs in batch if pngs]
+            if row_images:
+                kwargs["images"] = row_images
+        else:
+            flat_images = [_open_rgb(pngs[0]) for _, pngs in batch if pngs]
+            if flat_images:
+                kwargs["images"] = flat_images
         inputs = loaded.processor(**kwargs).to(self._model.device)
         torch.manual_seed(seed)
         sampling: dict[str, object] = {"max_new_tokens": params.max_new_tokens, "do_sample": params.temperature > 0}

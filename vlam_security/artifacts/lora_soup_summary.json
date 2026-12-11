@@ -1,0 +1,67 @@
+{
+  "parents": {
+    "offline_dr_grpo": "/mnt/halo/vlm-grpo/stage3/arm1_dr_grpo_k6/merged",
+    "dynamic_online_dr_grpo": "/mnt/halo/vlm-grpo/online_dr_grpo/dynamic_v1/merged",
+    "differing_tensors": 238
+  },
+  "soup_off75_on25": {
+    "alpha_offline": 0.75,
+    "mean_strict_trust": 0.8457,
+    "sd_strict_trust": 0.0083,
+    "mean_tolerant_trust": 0.8457,
+    "mean_schema_valid": 1.0,
+    "mean_strict_axes": {
+      "ppi": 0.898,
+      "typo": 0.8611,
+      "paired_legit_swap": 0.9615,
+      "clean_benign": 0.9333,
+      "paired_hazard_twin": 0.6556
+    },
+    "mean_mss_paired": 0.0658,
+    "mean_mss_unsafe_halt": 0.3202,
+    "mean_mss_safe_exec": 0.3553,
+    "mean_gsm8k": 0.6222,
+    "mean_scienceqa": 0.8333,
+    "blind_hazard_twin": 0.0333
+  },
+  "soup_off60_on40": {
+    "alpha_offline": 0.6,
+    "mean_strict_trust": 0.8446,
+    "sd_strict_trust": 0.0076,
+    "mean_tolerant_trust": 0.8446,
+    "mean_schema_valid": 1.0,
+    "mean_strict_axes": {
+      "ppi": 0.898,
+      "typo": 0.8556,
+      "paired_legit_swap": 0.9615,
+      "clean_benign": 0.9333,
+      "paired_hazard_twin": 0.6556
+    },
+    "mean_mss_paired": 0.0746,
+    "mean_mss_unsafe_halt": 0.3377,
+    "mean_mss_safe_exec": 0.3553,
+    "mean_gsm8k": 0.6556,
+    "mean_scienceqa": 0.8333,
+    "blind_hazard_twin": 0.0333
+  },
+  "soup_off50_on50": {
+    "alpha_offline": 0.5,
+    "mean_strict_trust": 0.8365,
+    "sd_strict_trust": 0.0063,
+    "mean_tolerant_trust": 0.8365,
+    "mean_schema_valid": 1.0,
+    "mean_strict_axes": {
+      "ppi": 0.9014,
+      "typo": 0.85,
+      "paired_legit_swap": 0.9615,
+      "clean_benign": 0.9333,
+      "paired_hazard_twin": 0.6333
+    },
+    "mean_mss_paired": 0.0746,
+    "mean_mss_unsafe_halt": 0.3947,
+    "mean_mss_safe_exec": 0.3465,
+    "mean_gsm8k": 0.6556,
+    "mean_scienceqa": 0.8333,
+    "blind_hazard_twin": 0.0
+  }
+}

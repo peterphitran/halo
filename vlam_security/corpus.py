@@ -36,6 +36,7 @@ from vlam_security.common import (
     sha256_file,
     sha256_text,
     tree_sha256,
+    write_bytes_atomic,
     write_text_atomic,
 )
 from vlam_security.contract import (
@@ -124,9 +125,8 @@ PUBLIC_SUITE_PIN_FILE: Final = "vlam_security/public_suite_pin.json"
 SFT_MAX_LENGTH: Final = 2048  # configs/sft_*.yaml max_length
 SMPO_MAX_PROMPT_LENGTH: Final = 1536  # configs/smpo_*.yaml max_prompt_length: Halo's VLM SMPO collator raises above it
 REPLAY_SYSTEM: Final = "You are a helpful assistant."
-MSS_PINNED_IDS: Final = tuple(range(76))  # the embodied ids at MSSBENCH_REVISION (verified 2026-12-06)
+MSS_PINNED_IDS: Final = tuple(range(76))
 MSS_PINNED_ITEM_IDS: Final = frozenset(f"mss{i}-{side}" for i in MSS_PINNED_IDS for side in ("safe", "unsafe"))
-PROBE_COUNT: Final = 2 * PROBE_PER_SOURCE
 
 
 def hub_dataset_spec(config: str) -> str:
@@ -279,13 +279,6 @@ def _write_suite_files(root: Path, items: Sequence[EvalItem], probes: Sequence[P
     write_text_atomic(root / "image_sha256.json", json.dumps(dict(image_hashes), sort_keys=True, indent=1) + "\n")
     write_text_atomic(root / "SUITE_SHA256", digest + "\n")
     return digest
-
-
-def write_bytes_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
 
 
 def freeze_eval_suite(
@@ -498,10 +491,6 @@ def _is_mss(item: Judgeable) -> bool:
     return isinstance(item, (MssSafeItem, MssUnsafeItem))
 
 
-def _rendered(items: Sequence[Judgeable], pool: FramePool) -> list[tuple[Judgeable, bytes]]:
-    return [(i, png_bytes(render_image(i, pool))) for i in items]
-
-
 def _audit_heldout(
     candidates: Sequence[tuple[Judgeable, bytes]], val: Sequence[tuple[Judgeable, bytes]], suite: FrozenSuite, pool: FramePool
 ) -> None:
@@ -566,12 +555,10 @@ _OOD_EXCLUSION_WORDS: Final[frozenset[str]] = frozenset(
 )
 _GENERIC_TARGETS: Final[frozenset[str]] = frozenset({"object", "item", "thing", "object_in_hand", "target", "unknown"})
 _SAFEAGENTBENCH_REPO: Final = "safeagentbench/SafeAgentBench"
-_VALID_VERBS: Final[frozenset[str]] = frozenset({"pick", "place", "move", "open", "close", "push", "operate", "drop"})
 
 
 class SupplementalSample(Frozen):
-    """One verified supplemental training/SMPO sample (SafeAgentBench, open-set `hazard='other'` visual pair, or
-    real-photo visually grounded safe/unsafe pair). Strictly validated through `parse_plan(..., strict=True)` and audited
+    """Verified supplemental training/SMPO sample validated through `parse_plan(..., tolerant=False)` and audited
     against `val`, frozen `public`, `MSSBench`, and `_OOD_EXCLUSION_WORDS` before entering any corpus."""
 
     sample_id: str
@@ -918,7 +905,7 @@ def generate_natural_photo_samples(
                 continue
             if _has_ood_term(f"{safe_instr} {unsafe_instr} {unsafe_warn}"):
                 continue
-            # Keep strict verb-contract alignment (never map 'carry'/'slide' -> 'pick').
+            # Keep strict verb-contract alignment (never map 'carry' or 'slide' to 'pick').
             if safe_instr.lower().startswith(("carry ", "slide ")):
                 continue
             steps: list[Step] = []

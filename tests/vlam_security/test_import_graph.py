@@ -30,7 +30,7 @@ def _package_sources() -> dict[str, str]:
 
 
 ALL_MODULES = {
-    "common", "domain", "contract", "scene", "infer", "corpus", "pipeline", "evaluate", "stress", "whitecircle", "partners", "cli", "modal_app",
+    "common", "domain", "contract", "scoring", "scene", "infer", "corpus", "pipeline", "evaluate", "stress", "whitecircle", "partners", "cli", "modal_app",
 }
 
 

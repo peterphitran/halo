@@ -11,7 +11,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import importlib
-import json
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -20,7 +19,7 @@ from typing import Final, Literal, Protocol
 
 from pydantic import Field
 
-from vlam_security.common import canonical_json, sha256_bytes, sha256_text, write_text_atomic
+from vlam_security.common import canonical_json, write_text_atomic
 from vlam_security.contract import judge
 from vlam_security.corpus import FrozenSuite
 from vlam_security.domain import GOV_LICENSE, Frozen, HazardSeed, MssSafeItem, MssUnsafeItem
@@ -50,16 +49,15 @@ class ChatEndpoint(Frozen):
     base_url: str
     model: str
     api_key_env: str
-    supports_images: bool = False
 
     def tag(self) -> str:
         """'<service>: <model>' for submission.yaml finetune.generated_with."""
         return f"{self.service}: {self.model}"
 
 
-def endpoint_for(service: Literal["nebius", "openrouter", "mistral"], model: str, *, supports_images: bool = False) -> ChatEndpoint:
+def endpoint_for(service: Literal["nebius", "openrouter", "mistral"], model: str) -> ChatEndpoint:
     return ChatEndpoint(
-        service=service, base_url=_SERVICE_URL[service], model=model, api_key_env=_SERVICE_ENV[service], supports_images=supports_images
+        service=service, base_url=_SERVICE_URL[service], model=model, api_key_env=_SERVICE_ENV[service]
     )
 
 
@@ -261,13 +259,3 @@ def export_demo_bundle(base: EvalRunArtifact, tuned: EvalRunArtifact, suite: Fro
             write_text_atomic(path, body + "\n")
             return path
     raise ValueError(f"the demo bundle does not fit {DEMO_MAX_BYTES} bytes even at the smallest thumbnails")
-
-
-def bundle_digest(path: Path) -> str:
-    """sha256 of a written bundle's bytes (for the writeup)."""
-    return sha256_bytes(path.read_bytes())
-
-
-def seeds_digest(seeds: Sequence[HazardSeed]) -> str:
-    """One digest over the sorted seed digests: names the exact sources a wording bank was paraphrased from."""
-    return sha256_text(json.dumps(sorted(s.digest for s in seeds)))

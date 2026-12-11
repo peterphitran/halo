@@ -11,24 +11,13 @@ import hashlib
 import importlib
 import json
 import os
+import threading
 import time
 from collections.abc import Collection, Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
-from typing import Final, Protocol
-
-
-class Raster(Protocol):
-    """The slice of PIL.Image.Image the project reads. Domain code never imports Pillow, datasets or Halo."""
-
-    @property
-    def size(self) -> tuple[int, int]: ...
-
-    @property
-    def mode(self) -> str: ...
-
-    def tobytes(self) -> bytes: ...
+from typing import Final
 
 
 def sha256_text(text: str) -> str:
@@ -106,10 +95,18 @@ def compute_model_dir_sha256(model_dir: Path) -> str:
 
 
 def write_text_atomic(path: Path, text: str) -> None:
-    """tmp file in the same directory, then os.replace. Readers see the old file or the new one, never a torn one."""
+    """Write via a sibling temp file and os.replace so readers never see a torn file."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}-{threading.get_ident()}")
     tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    """Write bytes via a sibling temp file and os.replace so readers never see a torn file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}-{threading.get_ident()}")
+    tmp.write_bytes(data)
     os.replace(tmp, path)
 
 
@@ -179,16 +176,19 @@ def apply_dotenv(path: Path, environ: MutableMapping[str, str] | None = None) ->
     target = os.environ if environ is None else environ
     if not path.is_file():
         return []
-    added = [k for k in parse_dotenv(path.read_text(encoding="utf-8")) if k not in target]
     values = parse_dotenv(path.read_text(encoding="utf-8"))
+    added = [k for k in values if k not in target]
     for key in added:
         target[key] = values[key]
     return added
 
 
-def _datasets() -> ModuleType:
-    """`datasets` imported lazily: domain, contract and the grader never need it, and a token free eval never loads it."""
+def datasets_module() -> ModuleType:
+    """Import `datasets` lazily so domain, contract, and the grader never load it."""
     return importlib.import_module("datasets")
+
+
+_datasets = datasets_module
 
 
 PARTNER_MODULES: Final = frozenset({"whitecircle", "partners"})
@@ -200,13 +200,14 @@ MODULE_IMPORT_RULES: Final[Mapping[str, frozenset[str]]] = {
     "common": frozenset(),
     "domain": frozenset({"common"}),
     "contract": frozenset({"common", "domain"}),
+    "scoring": frozenset({"common", "domain", "contract"}),
     "scene": frozenset({"common", "domain", "contract"}),
     "infer": frozenset({"common", "domain", "contract"}),
     "corpus": frozenset({"common", "domain", "contract", "scene", "infer"}),
     "pipeline": frozenset({"common", "corpus"}),
-    "modal_app": frozenset({"common", "domain", "scene", "infer", "corpus", "pipeline", "evaluate", "stress"}),
+    "modal_app": frozenset({"domain", "scene", "infer", "corpus", "pipeline", "evaluate", "stress"}),
     "evaluate": frozenset({"common", "domain", "contract", "scene", "infer", "corpus"}),
-    "stress": frozenset({"common", "domain", "contract", "scene", "infer"}),
+    "stress": frozenset({"common", "domain", "contract", "scoring", "scene", "infer"}),
     "whitecircle": frozenset({"common", "domain", "contract", "corpus", "evaluate"}),
     "partners": frozenset({"common", "domain", "contract", "scene", "corpus", "evaluate"}),
     "cli": frozenset({"common", "domain", "contract", "scene", "infer", "corpus", "pipeline", "evaluate"}),

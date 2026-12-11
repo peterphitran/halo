@@ -56,7 +56,14 @@ from vlam_security.pipeline import (
     run_pipeline,
     run_sft_stage,
 )
-from vlam_security.scene import FRAME_POOL_REPO, FramePool, PhraseBank, training_items, validation_items
+from vlam_security.scene import (
+    FRAME_POOL_REPO,
+    FramePool,
+    PhraseBank,
+    pinned_revision,
+    training_items,
+    validation_items,
+)
 from vlam_security.stress import DEFAULT_COUNT, build_stress_suite, evaluate_stress_suite
 
 APP_NAME: Final = "vlam-security-halo"
@@ -73,9 +80,9 @@ ENV: Final[Mapping[str, str]] = {
     "TMPDIR": f"{MOUNT}/tmp", "HALO_DATA_ROOT": MOUNT, "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
 }
 # Left out of the mounted repository. `.env` (and any nested one) is matched at every depth, so no key file can ride along.
-IGNORE: Final = [
+IGNORE: Final[tuple[str, ...]] = (
     ".env", "**/.env", "**/.env.*", ".git", "__pycache__", "*.pyc", ".mypy_cache", ".pytest_cache", "checkpoints", "/tmp",
-]
+)
 SMOKE_OVERRIDES: Final[Mapping[str, str | int | float | bool]] = {
     "max_steps": 20, "save_strategy": "steps", "save_steps": 20, "eval_steps": 20,
 }
@@ -119,7 +126,7 @@ _modal = importlib.import_module("modal")
 app: _Decorators = _modal.App(APP_NAME)
 image = (
     _modal.Image.from_registry(HALO_IMAGE).entrypoint([]).run_commands(MODAL_PIP).env(dict(ENV))
-    .add_local_dir(str(REPO_ROOT), REPO_MOUNT, ignore=IGNORE)
+    .add_local_dir(str(REPO_ROOT), REPO_MOUNT, ignore=list(IGNORE))
 )
 volume = _modal.Volume.from_name(VOLUME_NAME, create_if_missing=True, version=2)
 secret = _modal.Secret.from_name(SECRET_NAME)
@@ -251,7 +258,7 @@ def build_v2_corpus_on_modal(
         if nat_path.is_file():
             natural = load_supplemental_samples(nat_path)
         else:
-            teacher = VlmRunner("Qwen/Qwen3.5-9B", revision="c202236235762e1c871ad0ccb60c8ee5ba337b9a")
+            teacher = VlmRunner("Qwen/Qwen3.5-9B", revision=pinned_revision("Qwen/Qwen3.5-9B"))
             natural = generate_natural_photo_samples(frames, teacher, seed=0, passes=natural_passes)
             del teacher
             save_supplemental_samples(natural, nat_path)

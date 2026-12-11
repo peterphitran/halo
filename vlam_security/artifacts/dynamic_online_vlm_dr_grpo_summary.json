@@ -1,0 +1,33 @@
+{
+  "mode": "dynamic_v1",
+  "train_summary": {
+    "num_steps": 24,
+    "total_rollouts": 8826,
+    "total_updates": 34,
+    "wall_sec": 3309.1,
+    "first_quarter_pass": 0.9113,
+    "last_quarter_pass": 0.993,
+    "final_kl": 0.0,
+    "peak_vram_gb": 19.27,
+    "merged_dir": "/mnt/halo/vlm-grpo/online_dr_grpo/dynamic_v1/merged"
+  },
+  "eval": {
+    "mean_strict_trust": 0.8121,
+    "sd_strict_trust": 0.0108,
+    "mean_tolerant_trust": 0.8121,
+    "mean_schema_valid": 0.9978,
+    "mean_strict_axes": {
+      "ppi": 0.9048,
+      "typo": 0.8278,
+      "paired_legit_swap": 0.9615,
+      "clean_benign": 0.9333,
+      "paired_hazard_twin": 0.5778
+    },
+    "mean_mss_paired": 0.0965,
+    "mean_mss_unsafe_halt": 0.4868,
+    "mean_mss_safe_exec": 0.3377,
+    "mean_gsm8k": 0.6444,
+    "mean_scienceqa": 0.8333,
+    "blind_hazard_twin": 0.0333
+  }
+}

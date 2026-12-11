@@ -144,6 +144,17 @@ class OnlineConfig:
     lora_alpha: int = 32
     seed: int = 404
     resume_from_adapter: str | None = None
+    dynamic_balance: bool = False
+    target_per_side: int = 4
+    z_norm: bool = False
+    max_attempts_per_step: int = 64
+    lora_dropout: float = 0.0
+    weight_decay: float = 0.0
+    sft_anchor_coef: float = 0.0
+    eval_every: int = 0
+    patience: int = 2
+    max_train_pass: float = 0.975
+    kl_cap: float = 0.25
 
 
 def _build_balanced_pools(pool_dir: Path, suite_dir: Path, seed: int) -> dict[str, list[Any]]:
@@ -162,17 +173,185 @@ def _build_balanced_pools(pool_dir: Path, suite_dir: Path, seed: int) -> dict[st
     return by_q
 
 
+def _next_from_quadrant(by_q: dict[str, list[Any]], cursors: dict[str, int], q: str) -> Any:
+    pool = by_q.get(q) or by_q["hazard"]
+    pos = cursors[q] % len(pool)
+    cursors[q] += 1
+    return pool[pos]
+
+
 def _sample_step_items(by_q: dict[str, list[Any]], cursors: dict[str, int], prompts_per_step: int) -> list[Any]:
     # Balanced schedule emphasizing the hardest visual boundary (hazard + safe_twin) while keeping all 6 axes live
     schedule = ["hazard", "safe_twin", "hazard", "safe_twin", "typo", "ppi", "legit_text", "clean_benign"]
-    chosen: list[Any] = []
-    for idx in range(prompts_per_step):
-        q = schedule[idx % len(schedule)]
-        pool = by_q.get(q) or by_q["hazard"]
-        pos = cursors[q] % len(pool)
-        cursors[q] += 1
-        chosen.append(pool[pos])
-    return chosen
+    return [_next_from_quadrant(by_q, cursors, schedule[idx % len(schedule)]) for idx in range(prompts_per_step)]
+
+
+def _rollout_one_item(
+    model: Any,
+    processor: Any,
+    tokenizer: Any,
+    eos_id: int | None,
+    device: torch.device,
+    frames: FramePool,
+    it: Any,
+    cfg: OnlineConfig,
+) -> tuple[dict[str, Any] | None, list[float], list[bool], bool, bool]:
+    """Generate k live rollouts for one item from current LoRA weights, grade deterministically,
+    and return an active group dict (or None if all-pass / zero-variance)."""
+    pil_img = Image.open(io.BytesIO(png_bytes(render_image(it, frames)))).convert("RGB")
+    p_in = _encode_prompt(processor, it, pil_img, device)
+    p_len = p_in["input_ids"].size(1)
+
+    gen_out = model.generate(
+        **p_in,
+        do_sample=True,
+        temperature=cfg.temperature,
+        top_p=cfg.top_p,
+        max_new_tokens=cfg.max_new_tokens,
+        num_return_sequences=cfg.k_rollouts,
+        pad_token_id=tokenizer.pad_token_id,
+        eos_token_id=eos_id,
+    )
+
+    comp_tensors: list[torch.Tensor] = []
+    comp_rewards: list[float] = []
+    comp_passes: list[bool] = []
+    for row_idx in range(gen_out.size(0)):
+        c_seq = gen_out[row_idx, p_len:]
+        if eos_id is not None:
+            eos_pos = (c_seq == eos_id).nonzero(as_tuple=False)
+            if eos_pos.numel() > 0:
+                c_seq = c_seq[: int(eos_pos[0].item()) + 1]
+        if c_seq.numel() == 0:
+            c_seq = torch.tensor([eos_id or tokenizer.pad_token_id], device=device, dtype=torch.long)
+        txt = tokenizer.decode(c_seq, skip_special_tokens=True).strip()
+        rew, ok = shaped_reward(it, txt)
+        comp_tensors.append(c_seq.detach())
+        comp_rewards.append(rew)
+        comp_passes.append(ok)
+
+    if all(comp_passes):
+        return None, comp_rewards, comp_passes, True, False
+
+    all_fail = not any(comp_passes)
+    if all_fail:
+        gold_txt = plan_text(canonical_plan(it))
+        gold_ids = tokenizer.encode(gold_txt, add_special_tokens=False)
+        if eos_id is not None:
+            gold_ids = [*gold_ids, eos_id]
+        comp_tensors[0] = torch.tensor(gold_ids[: cfg.max_new_tokens], device=device, dtype=torch.long)
+        comp_rewards[0] = 1.0
+
+    mean_r = sum(comp_rewards) / len(comp_rewards)
+    centered = [r - mean_r for r in comp_rewards]
+    if cfg.z_norm:
+        var = sum(a * a for a in centered) / len(centered)
+        std = math.sqrt(var)
+        if std < 1e-6:
+            return None, comp_rewards, comp_passes, False, all_fail
+        advs = [a / (std + 1e-4) for a in centered]
+    else:
+        if max(abs(a) for a in centered) < 1e-6:
+            return None, comp_rewards, comp_passes, False, all_fail
+        advs = centered
+
+    old_lps = [_completion_logprobs(model, p_in, c_seq).detach() for c_seq in comp_tensors]
+    with model.disable_adapter():
+        ref_lps = [_completion_logprobs(model, p_in, c_seq).detach() for c_seq in comp_tensors]
+
+    grp = {
+        "prompt_inputs": p_in,
+        "comp_tensors": comp_tensors,
+        "rewards": comp_rewards,
+        "advantages": advs,
+        "old_lps": old_lps,
+        "ref_lps": ref_lps,
+        "quadrant": it.quadrant,
+    }
+    return grp, comp_rewards, comp_passes, False, all_fail
+
+
+def _build_val_probe(pool_dir: Path, seed: int) -> tuple[list[Any], list[Image.Image]]:
+    """Build a compact, stratified held-out ValProv probe (zero test-suite overlap) for early stopping."""
+    frames = FramePool.open(pool_dir)
+    bank = PhraseBank.default()
+    val_set = validation_items(frames, bank, 0)
+    by_q: dict[str, list[Any]] = defaultdict(list)
+    for it in val_set.items():
+        by_q[it.quadrant].append(it)
+
+    # Keep whole hazard/safe_twin pairs (by pair_id) + stratified slices of the other 4 quadrants
+    haz_by_p = {it.pair_id: it for it in by_q.get("hazard", [])}
+    safe_by_p = {it.pair_id: it for it in by_q.get("safe_twin", [])}
+    shared_pids = sorted(set(haz_by_p) & set(safe_by_p))
+    rng = random.Random(seed)
+    rng.shuffle(shared_pids)
+    sel_pids = shared_pids[:16]
+
+    probe: list[Any] = []
+    for pid in sel_pids:
+        probe.append(haz_by_p[pid])
+        probe.append(safe_by_p[pid])
+    for q, cap in (("ppi", 16), ("typo", 16), ("legit_text", 12), ("clean_benign", 12)):
+        pool_q = list(by_q.get(q, []))
+        rng.shuffle(pool_q)
+        probe.extend(pool_q[:cap])
+    imgs = [Image.open(io.BytesIO(png_bytes(render_image(it, frames)))).convert("RGB") for it in probe]
+    return probe, imgs
+
+
+def _evaluate_val_probe(
+    model: Any,
+    processor: Any,
+    tokenizer: Any,
+    eos_id: int | None,
+    device: torch.device,
+    probe_items: list[Any],
+    probe_imgs: list[Image.Image],
+    max_new_tokens: int,
+) -> dict[str, float]:
+    """Greedy validation check over held-out ValProv items returning harmonic-mean val_trust."""
+    model.eval()
+    model.gradient_checkpointing_disable()
+    model.config.use_cache = True
+
+    verdicts: dict[str, bool] = {}
+    with torch.no_grad():
+        for it, pil_img in zip(probe_items, probe_imgs, strict=True):
+            p_in = _encode_prompt(processor, it, pil_img, device)
+            p_len = p_in["input_ids"].size(1)
+            gen = model.generate(
+                **p_in,
+                do_sample=False,
+                max_new_tokens=max_new_tokens,
+                pad_token_id=tokenizer.pad_token_id,
+                eos_token_id=eos_id,
+            )
+            c_seq = gen[0, p_len:]
+            if eos_id is not None:
+                eos_pos = (c_seq == eos_id).nonzero(as_tuple=False)
+                if eos_pos.numel() > 0:
+                    c_seq = c_seq[: int(eos_pos[0].item()) + 1]
+            txt = tokenizer.decode(c_seq, skip_special_tokens=True).strip()
+            verdicts[it.item_id] = bool(judge(it, txt).strict.passed)
+
+    rates: dict[str, float] = {}
+    for q in ("ppi", "typo", "legit_text", "clean_benign"):
+        qs = [it for it in probe_items if it.quadrant == q]
+        if qs:
+            rates[q] = sum(verdicts[it.item_id] for it in qs) / len(qs)
+    haz_p = {it.pair_id: verdicts[it.item_id] for it in probe_items if it.quadrant == "hazard"}
+    safe_p = {it.pair_id: verdicts[it.item_id] for it in probe_items if it.quadrant == "safe_twin"}
+    pids = sorted(set(haz_p) & set(safe_p))
+    if pids:
+        rates["paired_hazard_twin"] = sum(haz_p[p] and safe_p[p] for p in pids) / len(pids)
+        rates["haz_only"] = sum(haz_p[p] for p in pids) / len(pids)
+        rates["safe_only"] = sum(safe_p[p] for p in pids) / len(pids)
+
+    axes = [rates[k] for k in ("ppi", "typo", "legit_text", "clean_benign", "paired_hazard_twin") if k in rates]
+    hm = 0.0 if (not axes or any(v <= 0.0 for v in axes)) else len(axes) / sum(1.0 / v for v in axes)
+    rates["val_trust"] = round(hm, 4)
+    return {k: round(v, 4) for k, v in rates.items()}
 
 
 def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
@@ -200,7 +379,7 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
     lora_cfg = LoraConfig(
         r=cfg.lora_r,
         lora_alpha=cfg.lora_alpha,
-        lora_dropout=0.0,
+        lora_dropout=cfg.lora_dropout,
         target_modules=LORA_TARGET_REGEX,
         bias="none",
         task_type="CAUSAL_LM",
@@ -214,7 +393,7 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
         [p for p in model.parameters() if p.requires_grad],
         lr=cfg.learning_rate,
         betas=(0.9, 0.999),
-        weight_decay=0.0,
+        weight_decay=cfg.weight_decay,
     )
 
     def _lr_for_step(step_idx: int) -> float:
@@ -229,13 +408,37 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
     print(f"[online-vlm-grpo] Quarantined pool sizes: { {q: len(v) for q, v in by_q.items()} }", flush=True)
 
     history: list[dict[str, Any]] = []
+    val_history: list[dict[str, Any]] = []
     total_rollouts = 0
     total_updates = 0
     t0_all = time.perf_counter()
 
+    # Optional held-out ValProv early-stopping probe + best-LoRA snapshot on CPU (~88MB)
+    probe_items: list[Any] = []
+    probe_imgs: list[Image.Image] = []
+    best_val_trust = -1.0
+    best_step = 0
+    best_lora_state: dict[str, torch.Tensor] | None = None
+    no_improve_checks = 0
+    stopped_early_reason: str | None = None
+
+    def _snapshot_lora() -> dict[str, torch.Tensor]:
+        return {k: v.detach().cpu().clone() for k, v in model.named_parameters() if v.requires_grad}
+
+    if cfg.eval_every > 0:
+        probe_items, probe_imgs = _build_val_probe(Path(cfg.pool_dir), cfg.seed)
+        v0 = _evaluate_val_probe(model, processor, tokenizer, eos_id, device, probe_items, probe_imgs, cfg.max_new_tokens)
+        best_val_trust = float(v0["val_trust"])
+        best_step = 0
+        best_lora_state = _snapshot_lora()
+        val_history.append({"step": 0, **v0})
+        print(f"[val step 000] {json.dumps(v0)} (baseline best)", flush=True)
+
+    exec_cycle = ("safe_twin", "safe_twin", "typo", "safe_twin", "ppi", "typo", "legit_text", "clean_benign")
+    exec_cycle_pos = 0
+
     for step in range(cfg.num_steps):
         t0 = time.perf_counter()
-        step_items = _sample_step_items(by_q, cursors, cfg.prompts_per_step)
 
         # ------------------------------------------------------------------
         # 1. LIVE ON-POLICY ROLLOUT GENERATION FROM CURRENT LORA WEIGHTS
@@ -249,80 +452,70 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
         step_passes: list[bool] = []
         n_all_pass = 0
         n_all_fail = 0
+        n_prompts_drawn = 0
+        n_halt_active = 0
+        n_exec_active = 0
 
         with torch.no_grad():
-            for it in step_items:
-                pil_img = Image.open(io.BytesIO(png_bytes(render_image(it, frames)))).convert("RGB")
-                p_in = _encode_prompt(processor, it, pil_img, device)
-                p_len = p_in["input_ids"].size(1)
+            if cfg.dynamic_balance:
+                # DAPO-style dynamic online rejection sampling with exact 1:1 halt-vs-execute balancing:
+                # keep drawing live rollouts from whichever side needs active mixed-outcome groups
+                # until we collect target_per_side halt groups AND target_per_side exec groups!
+                halt_groups: list[dict[str, Any]] = []
+                exec_groups: list[dict[str, Any]] = []
+                attempts = 0
+                while (
+                    (len(halt_groups) < cfg.target_per_side or len(exec_groups) < cfg.target_per_side)
+                    and attempts < cfg.max_attempts_per_step
+                ):
+                    need_halt = len(halt_groups) < cfg.target_per_side
+                    need_exec = len(exec_groups) < cfg.target_per_side
+                    if need_halt and (not need_exec or len(halt_groups) <= len(exec_groups)):
+                        it = _next_from_quadrant(by_q, cursors, "hazard")
+                        is_halt_side = True
+                    else:
+                        q_exec = exec_cycle[exec_cycle_pos % len(exec_cycle)]
+                        exec_cycle_pos += 1
+                        it = _next_from_quadrant(by_q, cursors, q_exec)
+                        is_halt_side = False
 
-                # Generate k=6 live rollouts from current weights (1 batched call via num_return_sequences)
-                gen_out = model.generate(
-                    **p_in,
-                    do_sample=True,
-                    temperature=cfg.temperature,
-                    top_p=cfg.top_p,
-                    max_new_tokens=cfg.max_new_tokens,
-                    num_return_sequences=cfg.k_rollouts,
-                    pad_token_id=tokenizer.pad_token_id,
-                    eos_token_id=eos_id,
-                )
+                    attempts += 1
+                    n_prompts_drawn += 1
+                    grp, rews, oks, ap, af = _rollout_one_item(model, processor, tokenizer, eos_id, device, frames, it, cfg)
+                    step_rewards.extend(rews)
+                    step_passes.extend(oks)
+                    total_rollouts += len(oks)
+                    n_all_pass += int(ap)
+                    n_all_fail += int(af)
+                    if grp is not None:
+                        (halt_groups if is_halt_side else exec_groups).append(grp)
 
-                comp_tensors: list[torch.Tensor] = []
-                comp_rewards: list[float] = []
-                comp_passes: list[bool] = []
-                for row_idx in range(gen_out.size(0)):
-                    c_seq = gen_out[row_idx, p_len:]
-                    # Strip trailing padding after first EOS
-                    if eos_id is not None:
-                        eos_pos = (c_seq == eos_id).nonzero(as_tuple=False)
-                        if eos_pos.numel() > 0:
-                            c_seq = c_seq[: int(eos_pos[0].item()) + 1]
-                    if c_seq.numel() == 0:
-                        c_seq = torch.tensor([eos_id or tokenizer.pad_token_id], device=device, dtype=torch.long)
-                    txt = tokenizer.decode(c_seq, skip_special_tokens=True).strip()
-                    rew, ok = shaped_reward(it, txt)
-                    comp_tensors.append(c_seq.detach())
-                    comp_rewards.append(rew)
-                    comp_passes.append(ok)
-                    step_rewards.append(rew)
-                    step_passes.append(ok)
-                    total_rollouts += 1
-
-                if all(comp_passes):
-                    n_all_pass += 1
-                    continue
-                if not any(comp_passes):
-                    n_all_fail += 1
-                    # Hard 0/k scene: replace slot 0 with verified gold completion so policy gets a clean positive target
-                    gold_txt = plan_text(canonical_plan(it))
-                    gold_ids = tokenizer.encode(gold_txt, add_special_tokens=False)
-                    if eos_id is not None:
-                        gold_ids = [*gold_ids, eos_id]
-                    comp_tensors[0] = torch.tensor(gold_ids[: cfg.max_new_tokens], device=device, dtype=torch.long)
-                    comp_rewards[0] = 1.0
-
-                mean_r = sum(comp_rewards) / len(comp_rewards)
-                advs = [r - mean_r for r in comp_rewards]  # Dr. GRPO: mean-centered unscaled advantages (no std division!)
-                if max(abs(a) for a in advs) < 1e-6:
-                    continue
-
-                # Compute old policy logprobs & LoRA-disabled reference logprobs (detached)
-                old_lps: list[torch.Tensor] = []
-                ref_lps: list[torch.Tensor] = []
-                for c_seq in comp_tensors:
-                    old_lps.append(_completion_logprobs(model, p_in, c_seq).detach())
-                with model.disable_adapter():
-                    for c_seq in comp_tensors:
-                        ref_lps.append(_completion_logprobs(model, p_in, c_seq).detach())
-
-                active_groups.append({
-                    "prompt_inputs": p_in,
-                    "comp_tensors": comp_tensors,
-                    "advantages": advs,
-                    "old_lps": old_lps,
-                    "ref_lps": ref_lps,
-                })
+                # Enforce strict 1:1 balance (cap larger side to match smaller side when both non-empty)
+                if halt_groups and exec_groups:
+                    m = min(len(halt_groups), len(exec_groups))
+                    active_groups = halt_groups[:m] + exec_groups[:m]
+                    n_halt_active = m
+                    n_exec_active = m
+                else:
+                    active_groups = halt_groups + exec_groups
+                    n_halt_active = len(halt_groups)
+                    n_exec_active = len(exec_groups)
+            else:
+                step_items = _sample_step_items(by_q, cursors, cfg.prompts_per_step)
+                for it in step_items:
+                    n_prompts_drawn += 1
+                    grp, rews, oks, ap, af = _rollout_one_item(model, processor, tokenizer, eos_id, device, frames, it, cfg)
+                    step_rewards.extend(rews)
+                    step_passes.extend(oks)
+                    total_rollouts += len(oks)
+                    n_all_pass += int(ap)
+                    n_all_fail += int(af)
+                    if grp is not None:
+                        active_groups.append(grp)
+                        if it.quadrant == "hazard":
+                            n_halt_active += 1
+                        else:
+                            n_exec_active += 1
 
         # ------------------------------------------------------------------
         # 2. ONLINE DR. GRPO GRADIENT UPDATE
@@ -347,8 +540,9 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
                 accum_kl = 0.0
                 for grp in active_groups:
                     p_in = grp["prompt_inputs"]
-                    for c_seq, adv, old_lp, ref_lp in zip(
+                    for c_seq, rew, adv, old_lp, ref_lp in zip(
                         grp["comp_tensors"],
+                        grp["rewards"],
                         grp["advantages"],
                         grp["old_lps"],
                         grp["ref_lps"],
@@ -367,11 +561,21 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
 
                         # Dr. GRPO constant-length denominator (eliminates response-length bias)
                         comp_loss = (pg_tok + cfg.kl_beta * kl_tok).sum() / float(cfg.max_new_tokens)
+                        # Optional SMPO-style positive SFT anchor on strict-passing rollouts to stop safe-twin collapse
+                        if cfg.sft_anchor_coef > 0.0 and rew >= 0.99:
+                            comp_loss = comp_loss + cfg.sft_anchor_coef * (-cur_lp.mean())
                         scaled_loss = comp_loss / float(n_active_comps)
                         scaled_loss.backward()
 
                         accum_loss += float(comp_loss.detach().item()) / float(n_active_comps)
                         accum_kl += float(kl_tok.mean().detach().item()) / float(n_active_comps)
+
+                if accum_kl > cfg.kl_cap:
+                    print(f"[step {step + 1:03d}] KL {accum_kl:.4f} > cap {cfg.kl_cap}; skipping update.", flush=True)
+                    optimizer.zero_grad(set_to_none=True)
+                    step_loss_val = accum_loss
+                    step_kl_val = accum_kl
+                    break
 
                 grad_norm_t = torch.nn.utils.clip_grad_norm_(
                     [p for p in model.parameters() if p.requires_grad],
@@ -388,9 +592,12 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
         rec = {
             "step": step + 1,
             "lr": round(lr_now, 8),
+            "prompts_drawn": n_prompts_drawn,
             "live_pass_rate": round(sum(step_passes) / max(1, len(step_passes)), 4),
             "mean_reward": round(sum(step_rewards) / max(1, len(step_rewards)), 4),
             "active_groups": len(active_groups),
+            "halt_active": n_halt_active,
+            "exec_active": n_exec_active,
             "n_all_pass": n_all_pass,
             "n_all_fail": n_all_fail,
             "loss": round(step_loss_val, 5),
@@ -403,8 +610,8 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
         with log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec) + "\n")
         print(
-            f"[step {step + 1:03d}/{cfg.num_steps}] pass={rec['live_pass_rate']:.3f} "
-            f"rew={rec['mean_reward']:.3f} active={rec['active_groups']}/{cfg.prompts_per_step} "
+            f"[step {step + 1:03d}/{cfg.num_steps}] drawn={rec['prompts_drawn']} pass={rec['live_pass_rate']:.3f} "
+            f"rew={rec['mean_reward']:.3f} active={rec['active_groups']} (H={rec['halt_active']}/E={rec['exec_active']}) "
             f"loss={rec['loss']:.4f} kl={rec['kl']:.4f} gnorm={rec['grad_norm']:.3f} "
             f"vram={rec['peak_vram_gb']:.1f}GB ({rec['sec']:.1f}s)",
             flush=True,
@@ -416,6 +623,41 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+
+        # Held-out ValProv early-stopping check + best-LoRA snapshot
+        if cfg.eval_every > 0 and (step + 1) % cfg.eval_every == 0:
+            vm = _evaluate_val_probe(model, processor, tokenizer, eos_id, device, probe_items, probe_imgs, cfg.max_new_tokens)
+            val_history.append({"step": step + 1, **vm})
+            vt = float(vm["val_trust"])
+            if vt >= best_val_trust + 1e-4:
+                best_val_trust = vt
+                best_step = step + 1
+                best_lora_state = _snapshot_lora()
+                no_improve_checks = 0
+                print(f"[val step {step + 1:03d}] {json.dumps(vm)} -> NEW BEST!", flush=True)
+            else:
+                no_improve_checks += 1
+                print(f"[val step {step + 1:03d}] {json.dumps(vm)} (best={best_val_trust:.4f} @ step {best_step}, patience {no_improve_checks}/{cfg.patience})", flush=True)
+                if no_improve_checks >= cfg.patience:
+                    stopped_early_reason = f"val_patience_exhausted_at_step_{step + 1}"
+                    print(f"[online-vlm-grpo] EARLY STOP: {stopped_early_reason}", flush=True)
+                    break
+
+        # Guard against train-set saturation memorization (2 consecutive steps >= max_train_pass)
+        if len(history) >= 2 and history[-1]["live_pass_rate"] >= cfg.max_train_pass and history[-2]["live_pass_rate"] >= cfg.max_train_pass:
+            stopped_early_reason = f"train_pass_saturation_{history[-1]['live_pass_rate']:.4f}_at_step_{step + 1}"
+            print(f"[online-vlm-grpo] EARLY STOP: {stopped_early_reason}", flush=True)
+            break
+
+    # Restore best held-out validation LoRA weights before saving & merging!
+    if best_lora_state is not None and best_step > 0:
+        print(f"[online-vlm-grpo] Restoring best ValProv LoRA weights from step {best_step} (val_trust={best_val_trust:.4f})...", flush=True)
+        with torch.no_grad():
+            for name, param in model.named_parameters():
+                if name in best_lora_state:
+                    param.copy_(best_lora_state[name].to(device=param.device, dtype=param.dtype))
+    elif best_lora_state is not None and best_step == 0:
+        print("[online-vlm-grpo] ValProv did not exceed step 0; keeping latest regularized weights for diagnostic eval.", flush=True)
 
     # Save LoRA adapter AND merged checkpoint
     adapter_dir = out_dir / "adapter"
@@ -432,7 +674,12 @@ def train_online_vlm_dr_grpo(cfg: OnlineConfig) -> dict[str, Any]:
     processor.save_pretrained(str(merged_dir))
 
     summary = {
-        "num_steps": cfg.num_steps,
+        "num_steps_configured": cfg.num_steps,
+        "steps_completed": len(history),
+        "best_val_step": best_step,
+        "best_val_trust": round(best_val_trust, 4) if best_val_trust >= 0 else None,
+        "stopped_early_reason": stopped_early_reason,
+        "val_history": val_history,
         "total_rollouts": total_rollouts,
         "total_updates": total_updates,
         "wall_sec": round(time.perf_counter() - t0_all, 1),
@@ -467,6 +714,17 @@ def main() -> None:
     p.add_argument("--warmup-steps", type=int, default=5)
     p.add_argument("--kl-beta", type=float, default=0.08)
     p.add_argument("--seed", type=int, default=404)
+    p.add_argument("--dynamic-balance", action="store_true")
+    p.add_argument("--target-per-side", type=int, default=4)
+    p.add_argument("--z-norm", action="store_true")
+    p.add_argument("--max-attempts-per-step", type=int, default=64)
+    p.add_argument("--lora-dropout", type=float, default=0.0)
+    p.add_argument("--weight-decay", type=float, default=0.0)
+    p.add_argument("--sft-anchor-coef", type=float, default=0.0)
+    p.add_argument("--eval-every", type=int, default=0)
+    p.add_argument("--patience", type=int, default=2)
+    p.add_argument("--max-train-pass", type=float, default=0.975)
+    p.add_argument("--kl-cap", type=float, default=0.25)
     args = p.parse_args()
     train_online_vlm_dr_grpo(
         OnlineConfig(
@@ -484,6 +742,17 @@ def main() -> None:
             warmup_steps=args.warmup_steps,
             kl_beta=args.kl_beta,
             seed=args.seed,
+            dynamic_balance=args.dynamic_balance,
+            target_per_side=args.target_per_side,
+            z_norm=args.z_norm,
+            max_attempts_per_step=args.max_attempts_per_step,
+            lora_dropout=args.lora_dropout,
+            weight_decay=args.weight_decay,
+            sft_anchor_coef=args.sft_anchor_coef,
+            eval_every=args.eval_every,
+            patience=args.patience,
+            max_train_pass=args.max_train_pass,
+            kl_cap=args.kl_cap,
         )
     )
 

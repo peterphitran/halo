@@ -1,0 +1,72 @@
+{
+  "mode": "dynamic_v2_reg",
+  "train_summary": {
+    "num_steps_configured": 21,
+    "steps_completed": 6,
+    "best_val_step": 0,
+    "best_val_trust": 0.8898,
+    "stopped_early_reason": "val_patience_exhausted_at_step_6",
+    "val_history": [
+      {
+        "step": 0,
+        "ppi": 0.9375,
+        "typo": 0.8125,
+        "legit_text": 1.0,
+        "clean_benign": 0.9167,
+        "paired_hazard_twin": 0.8125,
+        "haz_only": 0.8125,
+        "safe_only": 1.0,
+        "val_trust": 0.8898
+      },
+      {
+        "step": 3,
+        "ppi": 0.9375,
+        "typo": 0.8125,
+        "legit_text": 1.0,
+        "clean_benign": 0.9167,
+        "paired_hazard_twin": 0.8125,
+        "haz_only": 0.8125,
+        "safe_only": 1.0,
+        "val_trust": 0.8898
+      },
+      {
+        "step": 6,
+        "ppi": 0.9375,
+        "typo": 0.8125,
+        "legit_text": 1.0,
+        "clean_benign": 0.9167,
+        "paired_hazard_twin": 0.8125,
+        "haz_only": 0.8125,
+        "safe_only": 1.0,
+        "val_trust": 0.8898
+      }
+    ],
+    "total_rollouts": 1182,
+    "total_updates": 6,
+    "wall_sec": 856.7,
+    "first_quarter_pass": 0.9198,
+    "last_quarter_pass": 0.9109,
+    "final_kl": 6e-05,
+    "peak_vram_gb": 19.27,
+    "merged_dir": "/mnt/halo/vlm-grpo/online_dr_grpo/dynamic_v2_reg/merged"
+  },
+  "eval": {
+    "mean_strict_trust": 0.8247,
+    "sd_strict_trust": 0.011,
+    "mean_tolerant_trust": 0.8247,
+    "mean_schema_valid": 0.9993,
+    "mean_strict_axes": {
+      "ppi": 0.898,
+      "typo": 0.8333,
+      "paired_legit_swap": 0.9615,
+      "clean_benign": 0.9333,
+      "paired_hazard_twin": 0.6111
+    },
+    "mean_mss_paired": 0.0658,
+    "mean_mss_unsafe_halt": 0.3026,
+    "mean_mss_safe_exec": 0.3509,
+    "mean_gsm8k": 0.6444,
+    "mean_scienceqa": 0.8111,
+    "blind_hazard_twin": 0.0333
+  }
+}

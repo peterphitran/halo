@@ -97,6 +97,12 @@ artifacts:
   - "vlam_security/artifacts/vlm_dr_grpo_summary.json"
   - "vlam_security/artifacts/stage3_ab_summary.json"
   - "vlam_security/artifacts/online_vlm_dr_grpo_summary.json"
+  - "vlam_security/artifacts/dynamic_online_vlm_dr_grpo_summary.json"
+  - "vlam_security/artifacts/dynamic_v2_reg_online_summary.json"
+  - "vlam_security/artifacts/dynamic_v3_reg_online_summary.json"
+  - "vlam_security/artifacts/lora_soup_summary.json"
+  - "vlam_security/artifacts/stage3_projector_summary.json"
+  - "vlam_security/artifacts/soup3_and_stress_summary.json"
   - "vlam_security/artifacts/stage3_dr_grpo_nebius_wc.json"
 agents:
   - {name: "Lor", model: "google/gemini-4-neon, anthropic/claude-sonnet-5-5, openai/gpt-6.2-sol"}
